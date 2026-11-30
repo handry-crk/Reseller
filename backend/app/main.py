@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from .auth import hash_password
 from .config import ADMIN_EMAIL, ADMIN_NAME, ADMIN_PASSWORD, FRONTEND_URL, JWT_SECRET
 from .db import ensure_indexes, get_db
+from .feedback import router as feedback_router
 from .routes import router
 from .service import new_id, now_iso
 
@@ -43,6 +44,7 @@ app = FastAPI(title="CRK Reseller Hub API", version="1.0.0", lifespan=lifespan)
 
 origins = [o.strip() for o in FRONTEND_URL.split(",")] if FRONTEND_URL != "*" else ["*"]
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False, allow_methods=["*"], allow_headers=["*"])
+app.include_router(feedback_router)
 app.include_router(router)
 
 

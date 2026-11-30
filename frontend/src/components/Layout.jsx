@@ -4,7 +4,7 @@ import { useStore } from '../lib/store'
 
 const NAV = [
   ['/', 'Dashboard'], ['/performa', 'Performa'], ['/pesanan', 'Pesanan'], ['/pipeline', 'Pipeline Alur'], ['/reseller', 'Data Reseller'],
-  ['/followup', 'Follow-Up & Complaint'], ['/cms', 'CMS Program'], ['/pengaturan', 'Pengaturan'],
+  ['/followup', 'Follow-Up & Complaint'], ['/feedback', 'Feedback Reseller'], ['/cms', 'CMS Program'], ['/pengaturan', 'Pengaturan'],
 ]
 
 export default function Layout() {

@@ -496,7 +496,9 @@ const toast = async (p) => { await p.waitForTimeout(250); return (await p.locato
   const pm = (await api('/api/performance?granularity=month&n=3', { token: T })).data
   const mStart = today.slice(0, 8) + '01'
   const lastMStart = (() => { const x = new Date(mStart + 'T00:00:00Z'); x.setUTCMonth(x.getUTCMonth() - 1); return x.toISOString().slice(0, 10) })()
-  const lastMSame = lastMStart.slice(0, 8) + today.slice(8)
+  // Di hari terakhir bulan, bulan ini sudah penuh → pembandingnya bulan lalu penuh; selain itu, s/d tanggal yang sama (dibatasi akhir bulan lalu).
+  const lastMEnd = addD(mStart, -1), monthDone = addD(today, 1).slice(8) === '01'
+  const lastMSame = monthDone || lastMStart.slice(0, 8) + today.slice(8) > lastMEnd ? lastMEnd : lastMStart.slice(0, 8) + today.slice(8)
   ok(pm.series[2].revenue === sumR(mStart, today).rev && pm.series[2].prev.revenue === sumR(lastMStart, lastMSame).rev, `bulan berjalan (MTD) vs ${lastMStart}…${lastMSame}`)
   ok(pm.series[1].revenue === sumR(lastMStart, addD(mStart, -1)).rev, 'bulan lalu penuh = jumlah pesanan bulan lalu')
   // UI
@@ -620,6 +622,104 @@ const toast = async (p) => { await p.waitForTimeout(250); return (await p.locato
   ok(redNow && redDur < 0.01, 'mode "kurangi gerakan": angka langsung final & animasi dimatikan')
   await a.goto(U + '/invoice/' + (await api('/api/orders', { token: T })).data.orders[0].id); await a.waitForSelector('text=INVOICE')
   ok((await a.locator('.page-in, .bar-fill, [data-final]').count()) === 0, 'halaman Invoice tanpa animasi')
+
+  // ================= FEEDBACK RESELLER =================
+  sec('Feedback reseller')
+  const fs = require('fs'), path = require('path'), os = require('os') // eslint-disable-line
+  const fbRes = (await api('/api/resellers', { method: 'POST', token: T, body: { name: 'Toko Feedback E2E', phone: '0855' + String(Date.now()).slice(-8), area: 'Bandung', pic: 'CS 1' } })).data
+  await a.goto(U); await a.waitForSelector('text=Reseller Dashboard'); await nav(a, 'Feedback Reseller'); await a.waitForSelector('[data-testid=feedback-kpis]')
+  const fb0 = (await api('/api/feedback', { token: T })).data.summary.total
+  // isi manual
+  await a.click('button:has-text("+ Feedback")'); await a.waitForSelector('[data-testid=feedback-form]')
+  await a.click('button:has-text("Simpan Feedback")'); await a.waitForTimeout(200)
+  ok((await a.locator('[data-testid=feedback-form] [role=alert]').textContent()).includes('Pilih reseller'), 'form: reseller wajib dipilih')
+  await a.locator('select[aria-label=Reseller]').selectOption(fbRes.id)
+  await a.locator('select[aria-label=Kategori]').selectOption('Kemasan')
+  await a.click('button[aria-label="4 bintang"]')
+  await a.click('button:has-text("Simpan Feedback")'); await a.waitForTimeout(200)
+  ok((await a.locator('[data-testid=feedback-form] [role=alert]').textContent()).includes('wajib diisi'), 'form: isi feedback wajib')
+  await a.fill('textarea[aria-label="Isi feedback"]', 'Kemasan baru lebih kuat, tolong tambah ukuran 1 kg')
+  await a.click('button:has-text("Simpan Feedback")'); await a.waitForTimeout(900)
+  let fbAll = (await api('/api/feedback', { token: T })).data
+  const fbNew = fbAll.feedback.find(f => f.text.startsWith('Kemasan baru lebih kuat'))
+  ok(fbAll.summary.total === fb0 + 1 && fbNew && fbNew.linked && fbNew.rating === 4 && fbNew.category === 'Kemasan' && fbNew.date === today, 'isi manual: feedback tersimpan & tertaut ke reseller')
+  const fbRow = a.locator('[data-testid=feedback-table] tbody tr', { hasText: 'Kemasan baru lebih kuat' })
+  ok((await fbRow.count()) === 1 && (await fbRow.textContent()).includes('Toko Feedback E2E') && (await fbRow.locator('[aria-label="Rating 4 dari 5"]').count()) === 1, 'baris feedback tampil di tabel dengan rating bintang')
+  // manual: bukan reseller terdaftar
+  await a.click('button:has-text("+ Feedback")'); await a.waitForSelector('[data-testid=feedback-form]')
+  await a.check('[data-testid=feedback-form] input[type=checkbox]')
+  await a.fill('input[aria-label="Nama pemberi feedback"]', 'Calon Reseller Garut')
+  await a.fill('textarea[aria-label="Isi feedback"]', 'MOQ 60 pack terlalu berat untuk coba dulu')
+  await a.locator('select[aria-label=Kategori]').selectOption('Harga')
+  await a.click('button[aria-label="2 bintang"]')
+  await a.click('button:has-text("Simpan Feedback")'); await a.waitForTimeout(900)
+  fbAll = (await api('/api/feedback', { token: T })).data
+  const fbMan = fbAll.feedback.find(f => f.resellerName === 'Calon Reseller Garut')
+  ok(fbMan && !fbMan.linked && fbMan.rating === 2, 'isi manual untuk nama yang bukan reseller terdaftar')
+  // ubah status langsung dari tabel
+  await fbRow.locator('select').selectOption('progress'); await a.waitForTimeout(900)
+  ok((await api('/api/feedback', { token: T })).data.feedback.find(f => f.id === fbNew.id).status === 'progress', 'status diubah dari tabel → Ditindaklanjuti')
+  // ubah isi (tindak lanjut)
+  await a.locator('[data-testid=feedback-table] tbody tr', { hasText: 'Kemasan baru lebih kuat' }).locator('button:has-text("Ubah")').click(); await a.waitForSelector('[data-testid=feedback-form]')
+  await a.fill('textarea[aria-label="Tindak lanjut"]', 'Diteruskan ke tim produk'); await a.locator('[data-testid=feedback-form] select[aria-label=Status]').selectOption('done')
+  await a.click('button:has-text("Simpan Feedback")'); await a.waitForTimeout(900)
+  const fbUpd = (await api('/api/feedback', { token: T })).data.feedback.find(f => f.id === fbNew.id)
+  ok(fbUpd.status === 'done' && fbUpd.followUp === 'Diteruskan ke tim produk' && fbUpd.rating === 4 && fbUpd.linked, 'ubah feedback: tindak lanjut & status tersimpan, data lain utuh')
+  // impor CSV
+  const csvTmp = path.join(os.tmpdir(), 'feedback-e2e.csv')
+  fs.writeFileSync(csvTmp, fs.readFileSync(path.join(__dirname, 'fixtures/feedback.csv'), 'utf8').replace('__RESELLER__', 'toko feedback e2e'))
+  await a.click('button:has-text("Impor File")'); await a.waitForSelector('[data-testid=feedback-import]')
+  const [fbDl] = await Promise.all([a.waitForEvent('download'), a.click('button:has-text("Unduh template")')])
+  ok(fbDl.suggestedFilename() === 'template-feedback-reseller.csv', 'template impor bisa diunduh')
+  await a.setInputFiles('#fb-file', csvTmp); await a.waitForSelector('[data-testid=import-check]')
+  const chk = await a.locator('[data-testid=import-check]').textContent()
+  ok(chk.includes('2Siap diimpor') && chk.includes('1Cocok dgn reseller') && chk.includes('3Bermasalah'), 'pemeriksaan file CSV: 2 siap, 1 cocok reseller, 3 bermasalah')
+  ok(chk.includes('Baris 4') && chk.includes('rating') && chk.includes('Baris 5') && chk.includes('Baris 6'), 'baris bermasalah dijelaskan per nomor baris')
+  ok((await api('/api/feedback', { token: T })).data.summary.total === fb0 + 2, 'pemeriksaan belum menyimpan apa pun')
+  await a.click('button:has-text("Impor 2 feedback")'); await a.waitForTimeout(1200)
+  fbAll = (await api('/api/feedback', { token: T })).data
+  const fbImp = fbAll.feedback.find(f => f.text.includes('level 2'))
+  ok(fbAll.summary.total === fb0 + 4 && fbImp && fbImp.resellerId === fbRes.id && fbImp.date === '2026-11-25' && fbImp.rating === 5 && fbImp.text === 'Mozza Balado laris; pembeli minta "level 2" pedas', 'impor CSV: tanda kutip & titik koma di isi feedback terbaca benar, tertaut ke reseller')
+  const fbImp2 = fbAll.feedback.find(f => f.resellerName === 'Warung Tanpa Akun')
+  ok(fbImp2 && fbImp2.status === 'progress' && fbImp2.followUp === 'Dikirim ulang 5 pack' && fbImp2.source === 'Telepon', 'impor CSV: status, sumber & tindak lanjut ikut terbaca')
+  // impor ulang → tidak dobel
+  await a.click('button:has-text("Impor File")'); await a.waitForSelector('[data-testid=feedback-import]')
+  await a.setInputFiles('#fb-file', csvTmp); await a.waitForSelector('[data-testid=import-check]')
+  ok((await a.locator('[data-testid=import-check]').textContent()).includes('2Sudah ada') && (await a.locator('button:has-text("Impor")').last().isDisabled()), 'impor ulang file yang sama: dikenali sudah ada, tombol impor nonaktif')
+  // impor Excel
+  await a.setInputFiles('#fb-file', path.join(__dirname, 'fixtures/feedback.xlsx')); await a.waitForTimeout(300); await a.waitForSelector('[data-testid=import-check]:has-text("feedback.xlsx")', { timeout: 15000 })
+  ok((await a.locator('[data-testid=import-check]').textContent()).includes('2Siap diimpor'), 'file Excel (.xlsx) terbaca: 2 siap diimpor')
+  await a.click('button:has-text("Impor 2 feedback")'); await a.waitForTimeout(1200)
+  fbAll = (await api('/api/feedback', { token: T })).data
+  const fbX = fbAll.feedback.find(f => f.resellerName === 'Toko Excel Satu'), fbX2 = fbAll.feedback.find(f => f.resellerName === 'Toko Excel Dua')
+  ok(fbX && fbX.date === '2026-11-20' && fbX.rating === 4 && fbX.category === 'Kemasan' && fbX.source === 'Kunjungan' && fbX2 && fbX2.category === 'Harga', 'impor Excel: tanggal, rating, kategori & sumber benar (judul kolom tidak baku dikenali)')
+  // ringkasan & filter
+  await a.reload(); await a.waitForSelector('[data-testid=feedback-kpis]'); await a.waitForTimeout(500)
+  const fbS = fbAll.summary
+  const fbKp = await a.locator('[data-testid=feedback-kpis] .kpi-v').allTextContents()
+  ok(fbKp[0] === String(fbS.total) && fbKp[1] === fbS.avgRating.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 2 }) + ' / 5' && fbKp[2] === String(fbS.low) && fbKp[3] === String(fbS.open), `KPI = data API (total ${fbS.total}, rata-rata ${fbS.avgRating}, rendah ${fbS.low}, belum selesai ${fbS.open})`)
+  await a.locator('select[aria-label="Filter kategori"]').selectOption('Harga'); await a.waitForTimeout(700)
+  const fbHarga = (await api('/api/feedback?category=Harga', { token: T })).data.feedback.length
+  ok((await a.locator('[data-testid=feedback-table] tbody tr').count()) === fbHarga && fbHarga >= 2, `filter kategori Harga: ${fbHarga} baris`)
+  await a.locator('select[aria-label="Filter kategori"]').selectOption(''); await a.locator('select[aria-label=Periode]').selectOption('today'); await a.waitForTimeout(700)
+  const fbToday = (await api(`/api/feedback?from=${today}&to=${today}`, { token: T })).data
+  ok((await a.locator('[data-testid=feedback-table] tbody tr').count()) === fbToday.feedback.length && (await a.locator('[data-testid=feedback-kpis] .kpi-v').first().textContent()) === String(fbToday.summary.total), `periode Hari ini: ${fbToday.summary.total} feedback`)
+  await a.locator('select[aria-label=Periode]').selectOption('all'); await a.waitForTimeout(700)
+  // export
+  const [fbEx] = await Promise.all([a.waitForEvent('download'), a.click('button:has-text("Export CSV")')])
+  const exTxt = fs.readFileSync(await fbEx.path(), 'utf8')
+  ok(fbEx.suggestedFilename() === `feedback-reseller-${today}.csv` && exTxt.split('\r\n').length === fbAll.feedback.length + 1 && exTxt.includes('"Mozza Balado laris; pembeli minta ""level 2"" pedas"') && exTxt.includes('Tindak Lanjut'), `Export CSV: ${fbAll.feedback.length} baris + judul, isi utuh`)
+  // hak akses
+  await nav(g, 'Feedback Reseller'); await g.waitForSelector('[data-testid=feedback-kpis]')
+  ok((await g.locator('button:has-text("+ Feedback")').count()) === 0 && (await g.locator('button:has-text("Impor File")').count()) === 0 && (await g.locator('button:has-text("Export CSV")').count()) === 1 && (await g.locator('[data-testid=feedback-table] select').count()) === 0, 'Gudang: hanya lihat & export, tidak bisa menambah/impor/ubah')
+  ok((await api('/api/feedback', { method: 'POST', token: TGD, body: { resellerName: 'x', text: 'y' } })).status === 403, 'API menolak Gudang menambah feedback')
+  // hapus
+  await a.locator('[data-testid=feedback-table] tbody tr', { hasText: 'Calon Reseller Garut' }).locator('button:has-text("Hapus")').click()
+  await a.click('button:has-text("Ya, hapus")'); await a.waitForTimeout(900)
+  ok(!(await api('/api/feedback', { token: T })).data.feedback.some(f => f.resellerName === 'Calon Reseller Garut'), 'hapus feedback (dengan konfirmasi)')
+  await api('/api/resellers/' + fbRes.id, { method: 'DELETE', token: T })
+  const fbKeep = (await api('/api/feedback', { token: T })).data.feedback.find(f => f.id === fbNew.id)
+  ok(fbKeep && !fbKeep.linked && fbKeep.resellerName === 'Toko Feedback E2E', 'reseller dihapus: feedback-nya tetap tersimpan')
 
   // ================= RINGKASAN =================
   await b.close()

@@ -548,3 +548,89 @@ async def test_invoice_bank_and_issuer(client):
     assert (await client.put("/api/settings", json=st)).status_code == 200
     c = (await client.get(f"/api/activities/{a['id']}")).json()["company"]
     assert c["invoiceBy"] == "Budi - Finance" and c["bank"].startswith("BCA 7773067688")
+
+
+@pytest.mark.asyncio
+async def test_feedback_manual_crud_and_summary(client):
+    r = await make_reseller(client)
+    t = today().isoformat()
+    res = await client.post("/api/feedback", json={"resellerId": r["id"], "date": t, "category": "Kemasan", "rating": 4, "text": " Kemasan bagus ", "source": "WhatsApp"})
+    assert res.status_code == 200, res.text
+    f = res.json()
+    assert f["resellerName"] == "Toko A" and f["text"] == "Kemasan bagus" and f["status"] == "new"
+    f2 = (await client.post("/api/feedback", json={"resellerName": "Warung Lepas", "date": t, "category": "Harga", "rating": 1, "text": "Mahal"})).json()
+    # validasi
+    assert (await client.post("/api/feedback", json={"resellerId": r["id"], "text": ""})).status_code == 422
+    assert (await client.post("/api/feedback", json={"text": "tanpa nama"})).status_code == 422
+    assert (await client.post("/api/feedback", json={"resellerName": "X", "text": "y", "rating": 6})).status_code == 422
+    assert (await client.post("/api/feedback", json={"resellerName": "X", "text": "y", "date": "2999-01-01"})).status_code == 422
+    assert (await client.post("/api/feedback", json={"resellerId": "tidakada", "text": "y"})).status_code == 404
+    d = (await client.get("/api/feedback")).json()
+    s = d["summary"]
+    assert s["total"] == 2 and s["avgRating"] == 2.5 and s["low"] == 1 and s["high"] == 1 and s["open"] == 2
+    assert {c["category"]: c["count"] for c in s["byCategory"]} == {"Kemasan": 1, "Harga": 1}
+    assert next(x for x in d["feedback"] if x["id"] == f["id"])["linked"] is True
+    # filter kategori tidak mengubah ringkasan
+    d = (await client.get("/api/feedback?category=Harga")).json()
+    assert len(d["feedback"]) == 1 and d["summary"]["total"] == 2
+    # ubah status + tindak lanjut
+    up = await client.put(f"/api/feedback/{f['id']}", json={**f, "status": "done", "followUp": "Sudah dijawab"})
+    assert up.status_code == 200 and up.json()["status"] == "done"
+    assert (await client.get("/api/feedback?status=done")).json()["summary"]["open"] == 1
+    # rentang tanggal
+    assert (await client.get("/api/feedback?from=2020-01-01&to=2020-01-31")).json()["summary"]["total"] == 0
+    # reseller dihapus → feedback tetap ada, tautan lepas
+    await client.delete(f"/api/resellers/{r['id']}")
+    row = next(x for x in (await client.get("/api/feedback")).json()["feedback"] if x["id"] == f["id"])
+    assert row["linked"] is False and row["resellerName"] == "Toko A"
+    assert (await client.delete(f"/api/feedback/{f2['id']}")).status_code == 200
+    assert (await client.delete(f"/api/feedback/{f2['id']}")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_feedback_import(client):
+    r = await make_reseller(client, name="Toko Impor", phone="0812-3456-7890")
+    rows = [
+        {"Tanggal": "25/11/2026", "Nama Toko": "nama lain", "No. WA": "+62 812 3456 7890", "Topik": "rasa", "Skor": "5", "Saran": "Enak sekali"},
+        {"tgl": "2026-11-26", "reseller": "toko impor", "komentar": "Cocok lewat nama", "status": "Selesai"},
+        {"Tanggal": "", "Reseller": "Warung Baru", "Feedback": "Tanpa tanggal = hari ini", "Rating": "4,6"},
+        {"Tanggal": "31/02/2026", "Reseller": "A", "Feedback": "tanggal salah"},
+        {"Tanggal": "2026-11-20", "Reseller": "B", "Feedback": "rating salah", "Rating": "7"},
+        {"Tanggal": "2026-11-20", "Reseller": "C", "Feedback": ""},
+        {"Tanggal": "2026-11-20", "Feedback": "tanpa nama"},
+        {"Tanggal": "", "Reseller": "", "Feedback": ""},
+    ]
+    dry = (await client.post("/api/feedback/import?dry=true", json={"rows": rows})).json()
+    assert dry["valid"] == 3 and dry["matched"] == 2 and dry["errorCount"] == 4 and dry["created"] == 0
+    assert [e["row"] for e in dry["errors"]] == [5, 6, 7, 8]
+    assert (await client.get("/api/feedback")).json()["summary"]["total"] == 0
+    res = (await client.post("/api/feedback/import", json={"rows": rows})).json()
+    assert res["created"] == 3
+    fb = (await client.get("/api/feedback")).json()["feedback"]
+    by_text = {f["text"]: f for f in fb}
+    a = by_text["Enak sekali"]
+    assert a["resellerId"] == r["id"] and a["resellerName"] == "Toko Impor" and a["date"] == "2026-11-25" and a["rating"] == 5 and a["category"] == "Produk / Rasa"
+    assert by_text["Cocok lewat nama"]["linked"] and by_text["Cocok lewat nama"]["status"] == "done"
+    w = by_text["Tanpa tanggal = hari ini"]
+    assert w["date"] == today().isoformat() and w["rating"] == 5 and not w["linked"] and w["source"] == "Impor file"
+    # impor ulang file yang sama tidak membuat data dobel
+    again = (await client.post("/api/feedback/import", json={"rows": rows})).json()
+    assert again["created"] == 0 and again["skipped"] == 3
+    assert (await client.post("/api/feedback/import", json={"rows": []})).status_code == 422
+    assert (await client.post("/api/feedback/import", json={"rows": [{"Reseller": "x", "Feedback": "y"}] * 1001})).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_feedback_roles(client):
+    await client.post("/api/users", json={"email": "gd7@citarasakuliner.com", "name": "GD7", "role": "gudang", "password": "gd123456"})
+    await client.post("/api/users", json={"email": "cs7@citarasakuliner.com", "name": "CS7", "role": "cs", "password": "cs123456"})
+    tok = lambda e, p: client.post("/api/auth/login", json={"email": e, "password": p})
+    g = {"Authorization": "Bearer " + (await tok("gd7@citarasakuliner.com", "gd123456")).json()["token"]}
+    c = {"Authorization": "Bearer " + (await tok("cs7@citarasakuliner.com", "cs123456")).json()["token"]}
+    body = {"resellerName": "Toko Z", "text": "Bagus"}
+    assert (await client.post("/api/feedback", json=body, headers=g)).status_code == 403
+    assert (await client.post("/api/feedback/import", json={"rows": [{"Reseller": "x", "Feedback": "y"}]}, headers=g)).status_code == 403
+    f = (await client.post("/api/feedback", json=body, headers=c)).json()
+    assert f["by"] == "CS7"
+    assert (await client.get("/api/feedback", headers=g)).status_code == 200
+    assert (await client.delete(f"/api/feedback/{f['id']}", headers=c)).status_code == 403

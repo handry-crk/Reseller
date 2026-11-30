@@ -6,6 +6,7 @@ import Layout from './components/Layout'
 import { StoreProvider, useStore } from './lib/store'
 import Cms from './pages/Cms'
 import Dashboard from './pages/Dashboard'
+import Feedback from './pages/Feedback'
 import FollowUp from './pages/FollowUp'
 import Invoice from './pages/Invoice'
 import Login from './pages/Login'
@@ -30,6 +31,7 @@ function App() {
         <Route path="/pipeline" element={<Pipeline />} />
         <Route path="/reseller" element={<Resellers />} />
         <Route path="/followup" element={<FollowUp />} />
+        <Route path="/feedback" element={<Feedback />} />
         <Route path="/cms" element={<Cms />} />
         <Route path="/pengaturan" element={<Settings />} />
         <Route path="*" element={<Navigate to="/" replace />} />

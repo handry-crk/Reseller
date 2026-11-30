@@ -246,6 +246,8 @@ async def move_stage(rid: str, body: StageIn, user: dict = Depends(require(*WRIT
 @router.delete("/resellers/{rid}")
 async def delete_reseller(rid: str, _: dict = Depends(require("admin", "crm"))):
     await get_db().activities.delete_many({"resellerId": rid})
+    # Feedback tetap disimpan (nama pemberi feedback sudah tercatat), hanya tautannya dilepas.
+    await get_db().feedback.update_many({"resellerId": rid}, {"$set": {"resellerId": ""}})
     res = await get_db().resellers.delete_one({"_id": rid})
     if not res.deleted_count:
         raise HTTPException(404, "Reseller tidak ditemukan")
@@ -774,5 +776,6 @@ async def seed(_: dict = Depends(require("admin"))):
 @router.post("/admin/wipe")
 async def wipe(_: dict = Depends(require("admin"))):
     await get_db().activities.delete_many({})
+    await get_db().feedback.delete_many({})
     await get_db().resellers.delete_many({})
     return {"ok": True}
