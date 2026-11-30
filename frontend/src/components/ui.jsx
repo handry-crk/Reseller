@@ -42,7 +42,7 @@ export function Drawer({ open, onClose, children }) {
   return (
     <>
       <div className={'fixed inset-0 bg-ink/35 z-40 transition-opacity duration-200 ' + (open ? 'opacity-100' : 'opacity-0 pointer-events-none')} onClick={onClose} aria-hidden="true" />
-      <div className={'fixed top-0 bottom-0 right-0 h-[100dvh] max-h-[100dvh] w-[min(660px,100vw)] bg-cream z-50 overflow-y-auto overscroll-contain px-6 pt-6 pb-0 shadow-2xl transition-transform duration-300 ease-out ' + (open ? '' : 'translate-x-full')}>
+      <div className={'fixed top-0 bottom-0 right-0 h-[100dvh] max-h-[100dvh] w-[min(660px,100vw)] bg-cream z-50 overflow-y-auto overscroll-contain px-6 pt-6 pb-0 transition-transform duration-300 ease-out ' + (open ? 'shadow-2xl' : 'translate-x-full')}>
         <button className="absolute top-4 right-5 text-2xl text-ink-2" onClick={onClose} aria-label="Tutup">×</button>
         {open && <div className="pb-6">{children}</div>}
       </div>

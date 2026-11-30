@@ -150,6 +150,7 @@ export default function Feedback() {
   const [err, setErr] = useState('')
   const [panel, setPanel] = useState(null)  // null | 'new' | 'import' | {feedback}
   const [del, setDel] = useState(null)
+  const [pdfBusy, setPdfBusy] = useState(false)
   const { openDetail, drawer } = useDrawer()
   const key = `${range.from}|${range.to}|${category}|${status}`
   const load = () => api(`/api/feedback?${range.from ? `from=${range.from}&to=${range.to}&` : ''}${category ? 'category=' + encodeURIComponent(category) + '&' : ''}${status ? 'status=' + status : ''}`)
@@ -172,12 +173,31 @@ export default function Feedback() {
     ])
     notify(`${fmtN(rows.length)} feedback diunduh`)
   }
+  const exportPDF = async () => {
+    if (pdfBusy) return
+    setPdfBusy(true)
+    try {
+      const { downloadFeedbackPDF } = await import('../lib/feedbackPdf')
+      // Bila kategori/status/pencarian aktif, ringkasan dihitung dari baris yang tampil supaya angka di PDF cocok dengan daftarnya.
+      const filtered = !!(category || status || q)
+      const rated = rows.filter(f => f.rating)
+      const sum = !filtered ? s : {
+        total: rows.length, avgRating: rated.length ? Math.round(rated.reduce((a, f) => a + f.rating, 0) / rated.length * 100) / 100 : null,
+        low: rated.filter(f => f.rating <= 2).length, open: rows.filter(f => f.status !== 'done').length,
+        byCategory: d.categories.map(c => { const x = rows.filter(f => f.category === c), r = x.filter(f => f.rating); return { category: c, count: x.length, avg: r.length ? Math.round(r.reduce((a, f) => a + f.rating, 0) / r.length * 100) / 100 : null } }).filter(c => c.count),
+      }
+      const filters = [category && `kategori ${category}`, status && `status ${statusLabel(status)}`, q && `cari "${q}"`].filter(Boolean)
+      await downloadFeedbackPDF({ rows, summary: sum, company: meta.settings.company?.name, periodLabel: label, filters, statusLabel, today: meta.today, filename: `feedback-reseller-${meta.today}.pdf` })
+      notify(`PDF ${fmtN(rows.length)} feedback diunduh`)
+    } catch (e) { notify('Gagal membuat PDF: ' + e.message) } finally { setPdfBusy(false) }
+  }
   const remove = async () => { try { await run(() => api(`/api/feedback/${del.id}`, { method: 'DELETE' }), 'Feedback dihapus'); setDel(null); load() } catch {} }
   return (
     <>
       <PageHead title="<b>Feedback</b> Reseller" sub="Masukan, saran, dan keluhan dari reseller: isi manual satu per satu atau impor dari file Excel / CSV.">
         <DateRange value={range} onChange={setRange} today={meta.today} />
         <button className="btn btn-ghost" onClick={exportCSV} disabled={!rows.length}>Export CSV</button>
+        <button className="btn btn-ghost" onClick={exportPDF} disabled={!rows.length || pdfBusy}>{pdfBusy ? 'Membuat PDF…' : 'Export PDF'}</button>
         {can.write && <button className="btn" onClick={() => setPanel('import')}>Impor File</button>}
         {can.write && <button className="btn btn-primary" onClick={() => setPanel('new')}>+ Feedback</button>}
       </PageHead>

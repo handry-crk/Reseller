@@ -709,6 +709,23 @@ const toast = async (p) => { await p.waitForTimeout(250); return (await p.locato
   const [fbEx] = await Promise.all([a.waitForEvent('download'), a.click('button:has-text("Export CSV")')])
   const exTxt = fs.readFileSync(await fbEx.path(), 'utf8')
   ok(fbEx.suggestedFilename() === `feedback-reseller-${today}.csv` && exTxt.split('\r\n').length === fbAll.feedback.length + 1 && exTxt.includes('"Mozza Balado laris; pembeli minta ""level 2"" pedas"') && exTxt.includes('Tindak Lanjut'), `Export CSV: ${fbAll.feedback.length} baris + judul, isi utuh`)
+  // export PDF
+  const { execFileSync } = require('child_process')
+  const pdfText = (file) => { try { return execFileSync('pdftotext', ['-layout', file, '-'], { encoding: 'utf8' }) } catch { return null } }
+  const [fbPdf] = await Promise.all([a.waitForEvent('download', { timeout: 20000 }), a.click('button:has-text("Export PDF")')])
+  const pdfPath = await fbPdf.path(), pdfBuf = fs.readFileSync(pdfPath)
+  ok(fbPdf.suggestedFilename() === `feedback-reseller-${today}.pdf` && pdfBuf.slice(0, 5).toString() === '%PDF-' && pdfBuf.length > 3000, `Export PDF: file PDF valid (${Math.round(pdfBuf.length / 1024)} KB)`)
+  const pTxt = pdfText(pdfPath)
+  if (pTxt !== null) {
+    ok(pTxt.includes('Laporan Feedback Reseller') && pTxt.includes('Periode: Semua periode') && pTxt.includes(`Daftar feedback (${fbAll.feedback.length})`), 'PDF: judul, periode & jumlah feedback benar')
+    ok(pTxt.includes('Toko Excel Satu') && pTxt.includes('level 2') && pTxt.includes('Dikirim ulang 5 pack') && pTxt.includes('Halaman 1 dari'), 'PDF: isi feedback, tindak lanjut & nomor halaman tercetak')
+    ok(fbAll.feedback.every(f => pTxt.includes(f.resellerName.slice(0, 12))), 'PDF: semua pemberi feedback ada di laporan')
+  }
+  await a.locator('select[aria-label="Filter kategori"]').selectOption('Harga'); await a.waitForTimeout(700)
+  const [fbPdf2] = await Promise.all([a.waitForEvent('download', { timeout: 20000 }), a.click('button:has-text("Export PDF")')])
+  const pTxt2 = pdfText(await fbPdf2.path())
+  if (pTxt2 !== null) ok(pTxt2.includes('Filter: kategori Harga') && pTxt2.includes(`Daftar feedback (${fbHarga})`) && !pTxt2.includes('Toko Excel Satu'), 'PDF mengikuti filter yang aktif (kategori Harga)')
+  await a.locator('select[aria-label="Filter kategori"]').selectOption(''); await a.waitForTimeout(600)
   // hak akses
   await nav(g, 'Feedback Reseller'); await g.waitForSelector('[data-testid=feedback-kpis]')
   ok((await g.locator('button:has-text("+ Feedback")').count()) === 0 && (await g.locator('button:has-text("Impor File")').count()) === 0 && (await g.locator('button:has-text("Export CSV")').count()) === 1 && (await g.locator('[data-testid=feedback-table] select').count()) === 0, 'Gudang: hanya lihat & export, tidak bisa menambah/impor/ubah')
