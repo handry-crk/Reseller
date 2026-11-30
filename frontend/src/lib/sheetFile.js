@@ -39,10 +39,11 @@ const toObjects = (grid) => {
   return { headers, rows: rows.slice(1).map(r => Object.fromEntries(headers.map((h, i) => [h || `kolom${i + 1}`, cell(r[i])]))) }
 }
 
-/** Kembalikan { headers, rows } dari File .csv / .txt / .xlsx. Melempar Error berbahasa Indonesia bila gagal. */
+/** Kembalikan { headers, rows } dari File .csv / .txt / .xlsx / .pdf (tabel). Melempar Error berbahasa Indonesia bila gagal. */
 export async function readSheetFile(file) {
   const name = (file.name || '').toLowerCase()
-  if (file.size > 5 * 1024 * 1024) throw new Error('File terlalu besar (maksimal 5 MB)')
+  if (file.size > 10 * 1024 * 1024) throw new Error('File terlalu besar (maksimal 10 MB)')
+  if (name.endsWith('.pdf')) return (await import('./pdfTable')).readPdfTable(file)
   if (name.endsWith('.xlsx')) {
     const { readSheet } = await import('read-excel-file/browser')
     let grid
@@ -50,7 +51,7 @@ export async function readSheetFile(file) {
     return toObjects(grid)
   }
   if (name.endsWith('.xls')) throw new Error('Format .xls lama belum didukung. Buka di Excel lalu "Save As" ke .xlsx atau .csv.')
-  if (!/\.(csv|txt|tsv)$/.test(name)) throw new Error('Pilih file .csv atau .xlsx')
+  if (!/\.(csv|txt|tsv)$/.test(name)) throw new Error('Pilih file .xlsx, .csv, atau .pdf')
   return toObjects(parseCSV(await file.text()))
 }
 

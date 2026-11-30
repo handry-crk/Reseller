@@ -726,6 +726,43 @@ const toast = async (p) => { await p.waitForTimeout(250); return (await p.locato
   const pTxt2 = pdfText(await fbPdf2.path())
   if (pTxt2 !== null) ok(pTxt2.includes('Filter: kategori Harga') && pTxt2.includes(`Daftar feedback (${fbHarga})`) && !pTxt2.includes('Toko Excel Satu'), 'PDF mengikuti filter yang aktif (kategori Harga)')
   await a.locator('select[aria-label="Filter kategori"]').selectOption(''); await a.waitForTimeout(600)
+  // impor PDF: laporan Export PDF (beberapa halaman, teks terpotong baris) dibaca kembali menjadi feedback yang sama
+  const longTxt = 'Pembeli suka varian Mozza Balado tetapi minta kemasan lebih besar dan pengiriman lebih cepat ke luar kota karena sering telat'
+  const pdfSeed = []
+  for (let i = 0; i < 26; i++) pdfSeed.push((await api('/api/feedback', { method: 'POST', token: T, body: { resellerName: `Toko PDF ${String(i + 1).padStart(2, '0')}`, date: daysAgo(i % 9), category: ['Kemasan', 'Harga', 'Pengiriman', 'Pelayanan'][i % 4], rating: i % 6 ? (i % 5) + 1 : null, text: `Masukan ${i + 1}: ${longTxt}${i % 3 ? '' : ' — mohon ditindaklanjuti segera oleh tim.'}`, source: ['WhatsApp', 'Telepon', 'Kunjungan'][i % 3], status: ['new', 'progress', 'done'][i % 3], followUp: i % 2 ? `Sudah dihubungi PIC ke-${i}` : '' } })).data)
+  await a.reload(); await a.waitForSelector('[data-testid=feedback-table]')
+  await a.fill('input[placeholder^="Cari reseller"]', 'Toko PDF'); await a.waitForTimeout(400)
+  const [rtPdf] = await Promise.all([a.waitForEvent('download', { timeout: 20000 }), a.click('button:has-text("Export PDF")')])
+  const rtPath = path.join(os.tmpdir(), 'feedback-roundtrip.pdf'); await rtPdf.saveAs(rtPath)
+  await a.fill('input[placeholder^="Cari reseller"]', '')
+  for (const f of pdfSeed) await api('/api/feedback/' + f.id, { method: 'DELETE', token: T })
+  const beforePdf = (await api('/api/feedback', { token: T })).data.summary.total
+  await a.click('button:has-text("Impor File")'); await a.waitForSelector('[data-testid=feedback-import]')
+  await a.setInputFiles('#fb-file', rtPath); await a.waitForSelector('[data-testid=import-check]', { timeout: 30000 })
+  const chkPdf = await a.locator('[data-testid=import-check]').textContent()
+  ok(chkPdf.includes('26Siap diimpor') && chkPdf.includes('0Bermasalah'), 'impor PDF: 26 baris tabel terbaca dari PDF beberapa halaman')
+  await a.click('button:has-text("Impor 26 feedback")'); await a.waitForTimeout(1500)
+  const afterPdf = (await api('/api/feedback', { token: T })).data
+  const back = afterPdf.feedback.filter(f => f.resellerName.startsWith('Toko PDF'))
+  const same = pdfSeed.every(o => { const n = back.find(x => x.resellerName === o.resellerName); return n && n.date === o.date && n.category === o.category && n.rating === o.rating && n.text === o.text.replace('—', '-') && n.source === o.source && n.status === o.status && n.followUp === o.followUp })
+  ok(afterPdf.summary.total === beforePdf + 26 && back.length === 26 && same, 'impor PDF: tanggal, kategori, rating, isi (multi-baris), sumber, status & tindak lanjut kembali persis')
+  if (!same) { const o = pdfSeed.find(o => { const n = back.find(x => x.resellerName === o.resellerName); return !n || n.text !== o.text.replace('—', '-') || n.followUp !== o.followUp || n.rating !== o.rating }); console.log('   beda:', JSON.stringify(o), '\n   jadi:', JSON.stringify(back.find(x => x.resellerName === o.resellerName))) }
+  // PDF tanpa tabel feedback → pesan jelas
+  await a.click('button:has-text("Impor File")'); await a.waitForSelector('[data-testid=feedback-import]')
+  const invPath = path.join(os.tmpdir(), 'bukan-feedback.pdf'); await a.context().newPage().then(async pg => { await pg.setContent('<h1>Surat biasa</h1><p>Tidak ada tabel di sini.</p>'); await pg.pdf({ path: invPath }); await pg.close() })
+  await a.setInputFiles('#fb-file', invPath); await a.waitForSelector('[data-testid=feedback-import] [role=alert]', { timeout: 30000 })
+  ok((await a.locator('[data-testid=feedback-import] [role=alert]').textContent()).includes('Tabel feedback tidak ditemukan'), 'PDF tanpa tabel feedback ditolak dengan pesan yang jelas')
+  // PDF tabel dari sumber lain (HTML → PDF, judul kolom tidak baku)
+  const extPath = path.join(os.tmpdir(), 'tabel-lain.pdf')
+  await a.context().newPage().then(async pg => { await pg.setContent(`<style>td,th{border:1px solid #999;padding:6px;font:12px Arial;vertical-align:top}table{border-collapse:collapse;width:100%}</style><h2>Rekap Masukan Mitra</h2><table><tr><th>Tgl</th><th>Nama Toko</th><th>Topik</th><th>Skor</th><th>Saran</th></tr><tr><td>20/11/2026</td><td>Mitra PDF Luar A</td><td>Harga</td><td>3</td><td>Minta harga khusus untuk pembelian di atas 100 pack per bulan supaya margin jual kembali lebih longgar</td></tr><tr><td>21/11/2026</td><td>Mitra PDF Luar B</td><td>Pengiriman</td><td>5</td><td>Pengiriman cepat</td></tr></table>`); await pg.pdf({ path: extPath, format: 'A4' }); await pg.close() })
+  await a.setInputFiles('#fb-file', extPath); await a.waitForSelector('[data-testid=import-check]:has-text("tabel-lain.pdf")', { timeout: 30000 })
+  ok((await a.locator('[data-testid=import-check]').textContent()).includes('2Siap diimpor'), 'PDF tabel dari sumber lain (judul kolom Tgl/Nama Toko/Topik/Skor/Saran) terbaca: 2 baris')
+  await a.click('button:has-text("Impor 2 feedback")'); await a.waitForTimeout(1200)
+  const extA = (await api('/api/feedback', { token: T })).data.feedback.find(f => f.resellerName === 'Mitra PDF Luar A')
+  ok(extA && extA.date === '2026-11-20' && extA.rating === 3 && extA.category === 'Harga' && extA.text.startsWith('Minta harga khusus') && extA.text.endsWith('lebih longgar'), 'PDF sumber lain: isi panjang yang terpotong baris tersambung utuh')
+  for (const f of (await api('/api/feedback', { token: T })).data.feedback.filter(f => /^(Toko PDF|Mitra PDF)/.test(f.resellerName))) await api('/api/feedback/' + f.id, { method: 'DELETE', token: T })
+  fbAll = (await api('/api/feedback', { token: T })).data
+  await a.reload(); await a.waitForSelector('[data-testid=feedback-kpis]'); await a.waitForTimeout(400)
   // hak akses
   await nav(g, 'Feedback Reseller'); await g.waitForSelector('[data-testid=feedback-kpis]')
   ok((await g.locator('button:has-text("+ Feedback")').count()) === 0 && (await g.locator('button:has-text("Impor File")').count()) === 0 && (await g.locator('button:has-text("Export CSV")').count()) === 1 && (await g.locator('[data-testid=feedback-table] select').count()) === 0, 'Gudang: hanya lihat & export, tidak bisa menambah/impor/ubah')

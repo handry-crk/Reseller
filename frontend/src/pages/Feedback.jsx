@@ -101,16 +101,17 @@ function ImportPanel({ onDone, onCancel }) {
   return (
     <div data-testid="feedback-import">
       <h2 className="text-xl font-extrabold text-brick mb-1 pr-8">Impor Feedback dari File</h2>
-      <div className="text-[13px] text-ink-2 mb-4">Untuk feedback yang sudah dikumpulkan di Excel, Google Sheets, atau Google Form. Format file: <b>.xlsx</b> atau <b>.csv</b>.</div>
+      <div className="text-[13px] text-ink-2 mb-4">Untuk feedback yang sudah dikumpulkan di Excel, Google Sheets, atau Google Form. Format file: <b>.xlsx</b>, <b>.csv</b>, atau <b>.pdf</b> yang berisi tabel.</div>
       <ol className="text-[13px] list-decimal pl-5 space-y-1.5 mb-4">
         <li>Baris pertama file berisi judul kolom. Kolom wajib: <b>Reseller</b> dan <b>Feedback</b>. Kolom lain opsional: Tanggal, WA, Kategori, Rating (1–5), Sumber, Status, Tindak Lanjut.</li>
         <li>Nama kolom boleh berbeda sedikit (mis. “Nama Toko”, “Saran”, “Tgl”) — sistem mengenalinya otomatis.</li>
         <li>Reseller dicocokkan dari nomor WA atau nama. Yang tidak cocok tetap masuk sebagai nama biasa.</li>
+        <li><b>PDF</b>: harus berupa tabel dengan judul kolom (mis. hasil “Save as PDF” dari Excel / Google Sheets, atau laporan Export PDF dari menu ini). PDF hasil scan / foto tidak bisa dibaca. Periksa contoh baris di bawah sebelum mengimpor.</li>
       </ol>
       <button className="btn btn-sm" onClick={() => downloadCSV('template-feedback-reseller.csv', TEMPLATE)}>Unduh template (.csv)</button>
       <div className="mt-4">
         <label className="lbl" htmlFor="fb-file">Pilih file</label>
-        <input id="fb-file" ref={input} className="inp" type="file" accept=".csv,.xlsx,.txt,.tsv" onChange={e => pick(e.target.files?.[0])} />
+        <input id="fb-file" ref={input} className="inp" type="file" accept=".csv,.xlsx,.pdf,.txt,.tsv" onChange={e => pick(e.target.files?.[0])} />
       </div>
       {busy && !check && <div className="text-xs text-ink-3 mt-3">Membaca file…</div>}
       {err && <div className="note mt-3" role="alert">{err}</div>}
@@ -194,7 +195,7 @@ export default function Feedback() {
   const remove = async () => { try { await run(() => api(`/api/feedback/${del.id}`, { method: 'DELETE' }), 'Feedback dihapus'); setDel(null); load() } catch {} }
   return (
     <>
-      <PageHead title="<b>Feedback</b> Reseller" sub="Masukan, saran, dan keluhan dari reseller: isi manual satu per satu atau impor dari file Excel / CSV.">
+      <PageHead title="<b>Feedback</b> Reseller" sub="Masukan, saran, dan keluhan dari reseller: isi manual satu per satu atau impor dari file Excel / CSV / PDF.">
         <DateRange value={range} onChange={setRange} today={meta.today} />
         <button className="btn btn-ghost" onClick={exportCSV} disabled={!rows.length}>Export CSV</button>
         <button className="btn btn-ghost" onClick={exportPDF} disabled={!rows.length || pdfBusy}>{pdfBusy ? 'Membuat PDF…' : 'Export PDF'}</button>
@@ -234,7 +235,7 @@ export default function Feedback() {
               : <span className={'tag ' + STATUS_CLS[f.status]}>{statusLabel(f.status)}</span>}</td>
             <td className="max-w-[220px] whitespace-pre-line text-ink-2">{f.followUp || '-'}</td>
             <td className="whitespace-nowrap">{can.write && <button className="btn btn-sm" onClick={() => setPanel(f)}>Ubah</button>}{can.cms && <button className="btn btn-sm btn-ghost ml-1" onClick={() => setDel(f)}>Hapus</button>}</td></tr>)}
-        </tbody></table></div> : <Empty>Belum ada feedback yang cocok. {can.write && 'Klik “+ Feedback” untuk isi manual atau “Impor File” untuk unggah dari Excel / CSV.'}</Empty>}
+        </tbody></table></div> : <Empty>Belum ada feedback yang cocok. {can.write && 'Klik “+ Feedback” untuk isi manual atau “Impor File” untuk unggah dari Excel / CSV / PDF.'}</Empty>}
         {del && <Confirm title={`Hapus feedback dari ${del.resellerName}?`} text="Feedback yang dihapus tidak bisa dikembalikan." yesLabel="Ya, hapus" onYes={remove} onNo={() => setDel(null)} />}
       </div>
       <Drawer open={!!panel} onClose={() => setPanel(null)}>

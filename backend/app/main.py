@@ -71,6 +71,10 @@ async def unhandled(request: Request, exc: Exception):
 
 
 # Bila frontend sudah di-build ke backend/static, backend melayani SPA-nya (deploy satu layanan).
+import mimetypes  # noqa: E402
+
+mimetypes.add_type("text/javascript", ".mjs")  # worker pembaca PDF (modul JS) harus dilayani sebagai JavaScript
+
 if os.path.isdir(STATIC_DIR):
     app.mount("/assets", StaticFiles(directory=os.path.join(STATIC_DIR, "assets")), name="assets")
 
