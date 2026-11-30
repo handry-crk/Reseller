@@ -10,6 +10,7 @@ import Feedback from './pages/Feedback'
 import FollowUp from './pages/FollowUp'
 import Invoice from './pages/Invoice'
 import Login from './pages/Login'
+import Meeting from './pages/Meeting'
 import Orders from './pages/Orders'
 import Performance from './pages/Performance'
 import Pipeline from './pages/Pipeline'
@@ -24,6 +25,7 @@ function App() {
   return (
     <Routes>
       <Route path="/invoice/:id" element={<Invoice />} />
+      <Route path="/meeting" element={<Meeting />} />
       <Route element={<Layout />}>
         <Route path="/" element={<Dashboard />} />
         <Route path="/performa" element={<Performance />} />

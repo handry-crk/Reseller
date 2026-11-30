@@ -634,3 +634,22 @@ async def test_feedback_roles(client):
     assert f["by"] == "CS7"
     assert (await client.get("/api/feedback", headers=g)).status_code == 200
     assert (await client.delete(f"/api/feedback/{f['id']}", headers=c)).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_meeting_notes(client):
+    q = "from=2026-11-01&to=2026-11-30"
+    assert (await client.get("/api/meeting-notes?" + q)).json()["highlights"] == ""
+    res = await client.put("/api/meeting-notes?" + q, json={"highlights": " Revenue naik ", "issues": "Stok BBQ", "decisions": "Tambah produksi"})
+    assert res.status_code == 200 and res.json()["highlights"] == "Revenue naik" and res.json()["updatedBy"]
+    n = (await client.get("/api/meeting-notes?" + q)).json()
+    assert n["issues"] == "Stok BBQ" and n["decisions"] == "Tambah produksi" and n["updatedAt"]
+    # catatan terpisah per periode
+    assert (await client.get("/api/meeting-notes?from=2026-10-01&to=2026-10-31")).json()["issues"] == ""
+    assert (await client.get("/api/meeting-notes?from=2026-11-30&to=2026-11-01")).status_code == 422
+    assert (await client.get("/api/meeting-notes")).status_code == 422
+    # viewer/gudang hanya membaca
+    await client.post("/api/users", json={"email": "vw8@citarasakuliner.com", "name": "VW8", "role": "viewer", "password": "vw123456"})
+    h = {"Authorization": "Bearer " + (await client.post("/api/auth/login", json={"email": "vw8@citarasakuliner.com", "password": "vw123456"})).json()["token"]}
+    assert (await client.get("/api/meeting-notes?" + q, headers=h)).json()["highlights"] == "Revenue naik"
+    assert (await client.put("/api/meeting-notes?" + q, json={"highlights": "x"}, headers=h)).status_code == 403
