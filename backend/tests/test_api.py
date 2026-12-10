@@ -653,3 +653,36 @@ async def test_meeting_notes(client):
     h = {"Authorization": "Bearer " + (await client.post("/api/auth/login", json={"email": "vw8@citarasakuliner.com", "password": "vw123456"})).json()["token"]}
     assert (await client.get("/api/meeting-notes?" + q, headers=h)).json()["highlights"] == "Revenue naik"
     assert (await client.put("/api/meeting-notes?" + q, json={"highlights": "x"}, headers=h)).status_code == 403
+
+
+async def test_public_direksi_standar(client, monkeypatch):
+    """Endpoint bentuk standar untuk report.crkgroup.app: tertutup tanpa env kunci, angka sama dengan Performa dan Dashboard."""
+    assert (await client.get("/api/public-metrics/direksi", headers={"X-API-Key": "apa-saja"})).status_code == 401   # env belum diisi
+    monkeypatch.setenv("REPORT_HUB_API_KEY", "hubkey")
+    assert (await client.get("/api/public-metrics/direksi")).status_code == 401
+    assert (await client.get("/api/public-metrics/direksi", headers={"X-API-Key": "salah"})).status_code == 401
+    H = {"X-API-Key": "hubkey"}
+    assert (await client.get("/api/public-metrics/direksi?month=2026-13", headers=H)).status_code == 422
+    r1 = await make_reseller(client)
+    t = today()
+    first = t.replace(day=1).isoformat()
+    last_day = (t.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    await client.put(f"/api/meeting-notes?from={first}&to={last_day.isoformat()}", json={"highlights": "Revenue naik", "issues": "", "decisions": "Tambah produksi"})
+    r = await client.get("/api/public-metrics/direksi", headers=H)
+    assert r.status_code == 200, r.text
+    j = r.json()
+    m = {x["key"]: x for x in j["metrics"]}
+    assert j["app"] == "reseller" and j["granularity"] == "month" and j["period"] == {"from": first, "to": t.isoformat(), "running": True}
+    assert {"key", "label", "unit", "agg", "better", "value", "prev", "target", "partial", "note"} <= set(j["metrics"][0])
+    perf = (await client.get(f"/api/performance?granularity=day&from={first}&to={t.isoformat()}")).json()["summary"]
+    dash = (await client.get(f"/api/dashboard?from={first}&to={t.isoformat()}")).json()["kpi"]
+    for k in ("revenue", "packs", "orders", "buyers", "newResellers"):
+        assert m[k]["value"] == perf[k] and m[k]["prev"] == perf["prev"][k], k          # tidak ada rumus sendiri
+    assert m["totalResellers"]["value"] == dash["total"] >= 1 and m["openComplaints"]["value"] == dash["openComplaints"]
+    assert m["revenue"]["partial"] is True and m["aov"]["partial"] is False
+    assert j["notes"]["highlights"] == "Revenue naik" and j["notes"]["decisions"] == "Tambah produksi"
+    assert all(a["level"] in ("bad", "warn") and a["title"] for a in j["attention"])
+    assert "phone" not in r.text and "0812" not in r.text                               # tanpa nomor kontak
+    old = (await client.get("/api/public-metrics/direksi?month=2025-01", headers=H)).json()
+    mo = {x["key"]: x for x in old["metrics"]}
+    assert old["period"] == {"from": "2025-01-01", "to": "2025-01-31", "running": False} and mo["totalResellers"]["value"] is None and old["attention"] == []
