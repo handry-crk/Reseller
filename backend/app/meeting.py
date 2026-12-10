@@ -51,7 +51,7 @@ from fastapi import Header
 
 
 @router.get("/public-metrics/direksi")
-async def public_direksi(month: str = "", to: str = "", x_api_key: str = Header("")):
+async def public_direksi(month: str = "", to: str = "", day: str = "", x_api_key: str = Header("")):
     from . import performance as perf
     from .routes import dashboard
     from .rules import today
@@ -61,6 +61,21 @@ async def public_direksi(month: str = "", to: str = "", x_api_key: str = Header(
     if not key or not x_api_key or not hmac.compare_digest(x_api_key, key):
         raise HTTPException(401, "API key tidak valid")
     t = today()
+    if day:
+        # Angka satu hari (untuk dijumlahkan per minggu / bulan / kuartal di Report Hub); hanya metrik yang bisa dijumlahkan.
+        try:
+            d0 = date.fromisoformat(day)
+        except ValueError:
+            raise HTTPException(422, "Format tanggal harus YYYY-MM-DD")
+        rows = await enriched_resellers()
+        orders = [public(a) async for a in get_db().activities.find({"type": "order"})]
+        one = perf.summarize(orders, rows, d0, d0, local_date)
+        mk = lambda k, label, unit, v: {"key": k, "label": label, "unit": unit, "agg": "sum", "better": "up", "value": v, "prev": None,
+                                        "target": None, "partial": False, "note": None}
+        return {"app": "reseller", "granularity": "day", "period": {"from": day, "to": day, "running": d0 == t}, "prev": None,
+                "metrics": [mk("revenue", "Revenue reseller", "Rp", one["revenue"]), mk("packs", "Pack terjual", "pack", one["packs"]),
+                            mk("orders", "Jumlah order", "order", one["orders"]), mk("newResellers", "Reseller baru", "reseller", one["newResellers"])],
+                "attention": [], "notes": {"highlights": "", "issues": "", "decisions": "", "updatedAt": None, "updatedBy": None}, "asOf": now_iso()}
     m = month or to[:7] or t.strftime("%Y-%m")
     try:
         first = date(int(m[:4]), int(m[5:7]), 1)

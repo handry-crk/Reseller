@@ -683,6 +683,15 @@ async def test_public_direksi_standar(client, monkeypatch):
     assert j["notes"]["highlights"] == "Revenue naik" and j["notes"]["decisions"] == "Tambah produksi"
     assert all(a["level"] in ("bad", "warn") and a["title"] for a in j["attention"])
     assert "phone" not in r.text and "0812" not in r.text                               # tanpa nomor kontak
+    # angka per hari: jumlah semua hari bulan ini = angka bulan berjalan
+    assert (await client.get("/api/public-metrics/direksi?day=10-12-2026", headers=H)).status_code == 422
+    tot = {"revenue": 0, "packs": 0, "orders": 0, "newResellers": 0}
+    for i in range(t.day):
+        dj = (await client.get(f"/api/public-metrics/direksi?day={(t - timedelta(days=i)).isoformat()}", headers=H)).json()
+        assert dj["granularity"] == "day" and dj["attention"] == [] and len(dj["metrics"]) == 4
+        for x in dj["metrics"]:
+            tot[x["key"]] += x["value"]
+    assert tot == {k: m[k]["value"] for k in tot} and tot["newResellers"] >= 1
     old = (await client.get("/api/public-metrics/direksi?month=2025-01", headers=H)).json()
     mo = {x["key"]: x for x in old["metrics"]}
     assert old["period"] == {"from": "2025-01-01", "to": "2025-01-31", "running": False} and mo["totalResellers"]["value"] is None and old["attention"] == []
