@@ -48,6 +48,8 @@ app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=Fals
 app.include_router(feedback_router)
 app.include_router(meeting_router)
 app.include_router(router)
+from .crk_setup import crk  # noqa: E402
+app.include_router(crk.router)
 
 
 @app.get("/api/health")

@@ -1,11 +1,12 @@
 import base64
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 
 from .auth import CMS_ROLES, WRITE_ROLES, current_user, hash_password, make_token, require, verify_password
 from .db import get_db
+from .crk_setup import crk
 from .defaults import ORDER_STATUSES, STAGES
 from .rules import apply_activity_rules, monthly_revenue, stage_after_order_removed, today
 from . import performance as perf
@@ -34,14 +35,17 @@ router = APIRouter(prefix="/api")
 
 # ================= AUTH & USERS =================
 @router.post("/auth/login")
-async def login(body: LoginIn):
+async def login(body: LoginIn, request: Request):
     user = await get_db().users.find_one({"email": body.email.lower()})
     if not user or not verify_password(body.password, user["passwordHash"]):
+        await crk.record("gagal masuk", user, request, name=body.email.lower()[:80],
+                         detail="Kata sandi salah" if user else "Email tidak dikenal")
         raise HTTPException(401, "Email atau kata sandi salah")
     if user.get("status") == "pending":
         raise HTTPException(401, "Akun Anda menunggu persetujuan Admin. Hubungi Admin CRK untuk aktivasi.")
     if not user.get("active", True):
         raise HTTPException(401, "Akun dinonaktifkan")
+    await crk.record("masuk", user, request)
     return {"token": make_token(user), "user": public(user)}
 
 

@@ -29,6 +29,7 @@ export default function Layout() {
           ))}
         </nav>
         <div className="md:mt-auto text-[11px] opacity-90 md:pt-4">
+          <span id="crk-bell-slot" className="inline-flex mb-1" />
           <div className="font-semibold">{user?.name}</div>
           <div className="opacity-80">{user?.email} · {user?.role}</div>
           <button className="underline mt-1" onClick={logout}>Keluar</button>
