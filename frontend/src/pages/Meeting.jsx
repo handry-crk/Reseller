@@ -229,7 +229,7 @@ export default function Meeting() {
               <div className="flex flex-col gap-2">{dash.pics.length ? dash.pics.slice().sort((a, b) => b.revenue - a.revenue).map(p => <Bar key={p.pic} label={p.pic} value={p.revenue} max={picMax} extra={`${rpShort(p.revenue)} · ${fmtN(p.orders)} order · ${fmtN(p.resellers)} reseller`} />) : <div className="text-ink-3 text-sm">Belum ada data</div>}</div></div>
             <div className="grid grid-cols-2 gap-3 content-start">
               <Big label="Follow-up jatuh tempo" value={fmtN(todoCount('followup'))} />
-              <Big label="Reseller pasif" value={fmtN(todoCount('pasif'))} sub="perlu reaktivasi" />
+              <Big label="Reseller pasif" value={fmtN(k.byStatus.Pasif)} sub="perlu reaktivasi" />
               <Big label="Complaint open" value={fmtN(k.openComplaints)} />
               <Big label="Pesanan belum selesai" value={fmtN((dash.orderCounts.to_ship || 0) + (dash.orderCounts.shipping || 0))} sub="periode ini" />
             </div>

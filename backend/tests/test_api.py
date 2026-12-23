@@ -695,3 +695,89 @@ async def test_public_direksi_standar(client, monkeypatch):
     old = (await client.get("/api/public-metrics/direksi?month=2025-01", headers=H)).json()
     mo = {x["key"]: x for x in old["metrics"]}
     assert old["period"] == {"from": "2025-01-01", "to": "2025-01-31", "running": False} and mo["totalResellers"]["value"] is None and old["attention"] == []
+
+
+# ---------------- Audit 23 Des 2026 ----------------
+@pytest.mark.asyncio
+async def test_audit_input_guards(client):
+    t = today().isoformat()
+    # nama reseller hanya spasi
+    assert (await client.post("/api/resellers", json={"name": "   "})).status_code == 422
+    assert (await client.post("/api/resellers", json={"name": "Toko", "notes": "x" * 5001})).status_code == 422
+    r = await make_reseller(client)
+    base = {"resellerId": r["id"], "type": "order"}
+    # pesanan tanpa rincian: angka tidak wajar ditolak
+    assert (await client.post("/api/activities", json={**base, "qty": 10**9, "amount": 1})).status_code == 422
+    assert (await client.post("/api/activities", json={**base, "qty": 5, "amount": -1})).status_code == 422
+    # pesanan langsung Completed → tanggal diterima terisi hari ini
+    a = (await client.post("/api/activities", json={**base, "qty": 5, "amount": 100000, "status": "completed"})).json()["activity"]
+    assert a["receivedDate"] == t
+    # bukan Completed → tanggal diterima tidak disimpan
+    b = (await client.post("/api/activities", json={**base, "qty": 5, "amount": 100000, "status": "shipping", "receivedDate": t})).json()["activity"]
+    assert b["receivedDate"] == ""
+    # tanggal diterima sebelum tanggal pesanan
+    assert (await client.post("/api/activities", json={**base, "qty": 5, "amount": 1, "status": "completed", "receivedDate": "2020-01-01"})).status_code == 422
+    assert (await client.put(f"/api/activities/{a['id']}", json={"status": "completed", "receivedDate": "2020-01-01"})).status_code == 422
+    assert (await client.put(f"/api/activities/{a['id']}", json={"receivedDate": t})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_audit_cms_and_settings_guards(client):
+    cms = (await client.get("/api/cms")).json(); cms.pop("_id", None)
+    assert (await client.put("/api/cms", json={**cms, "tiers": [{"name": "Bronze", "minPacks": 10}, {"name": " bronze ", "minPacks": 30}]})).status_code == 422
+    assert (await client.put("/api/cms", json={**cms, "tiers": [{"name": "Bronze", "minPacks": -5}]})).status_code == 422
+    assert (await client.put("/api/cms", json=cms)).status_code == 200
+    st = (await client.get("/api/settings")).json(); st.pop("_id", None)
+    for k in ("pic", "channel", "area"):
+        res = await client.put("/api/settings", json={**st, k: []})
+        assert res.status_code == 422 and "minimal berisi satu" in res.json()["detail"]
+    assert (await client.put("/api/settings", json={**st, "pic": ["A", " A ", "B"]})).json()["pic"] == ["A", "B"]
+    assert (await client.post("/api/admin/seed")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_audit_delete_reseller_removes_proofs(client):
+    from app.db import get_db
+    png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+    r = await make_reseller(client)
+    o = (await client.post("/api/activities", json={"resellerId": r["id"], "type": "order", "qty": 5, "amount": 100000})).json()["activity"]["id"]
+    for kind in ("payment", "shipping"):
+        assert (await client.post(f"/api/activities/{o}/proof?kind={kind}", json={"name": "a.png", "mime": "image/png", "data": png})).status_code == 200
+    assert await get_db().proofs.count_documents({}) == 2
+    assert (await client.delete(f"/api/resellers/{r['id']}")).status_code == 200
+    assert await get_db().proofs.count_documents({}) == 0
+    assert (await client.delete(f"/api/resellers/{r['id']}")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_audit_login_rate_limit(client):
+    from app import routes
+    routes._login_fails.clear()
+    await client.post("/api/users", json={"email": "rl@citarasakuliner.com", "name": "RL", "role": "cs", "password": "benar12345"})
+    bad = {"email": "rl@citarasakuliner.com", "password": "salah"}
+    codes = [(await client.post("/api/auth/login", json=bad)).status_code for _ in range(10)]
+    assert codes[:8] == [401] * 8 and codes[8:] == [429, 429]
+    # selama diblokir, kata sandi benar pun ditolak; akun lain tidak terdampak
+    assert (await client.post("/api/auth/login", json={**bad, "password": "benar12345"})).status_code == 429
+    assert (await client.post("/api/auth/login", json={"email": "admin@crk.local", "password": "admin123"})).status_code == 200
+    # jendela lewat → bisa masuk lagi, dan login sukses menghapus hitungan
+    k = next(iter(routes._login_fails)); routes._login_fails[k] = [x - 601 for x in routes._login_fails[k]]
+    assert (await client.post("/api/auth/login", json={**bad, "password": "benar12345"})).status_code == 200
+    assert not routes._login_fails
+    for _ in range(7):
+        await client.post("/api/auth/login", json=bad)
+    assert (await client.post("/api/auth/login", json={**bad, "password": "benar12345"})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_audit_notif_link_labels_csv(client):
+    assert (await client.post("/api/crk/announcements", json={"title": "Tes tautan", "body": "isi pengumuman", "link": "//evil.com"})).status_code == 422
+    assert (await client.post("/api/crk/announcements", json={"title": "Tes tautan", "body": "isi pengumuman", "link": "/pesanan"})).status_code == 201
+    labels = (await client.get("/api/crk/config")).json()["page_labels"]
+    for path in ("/pesanan", "/followup", "/cms", "/feedback", "/meeting", "/reseller", "/pipeline", "/performa", "/pengaturan"):
+        assert path in labels, path
+    from app import routes
+    routes._login_fails.clear()
+    await client.post("/api/auth/login", json={"email": '=HYPERLINK("http://x","y")@a', "password": "x"})
+    csv_text = (await client.get("/api/crk/activity.csv")).text
+    assert "'=hyperlink" in csv_text and ",=hyperlink" not in csv_text

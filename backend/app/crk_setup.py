@@ -14,9 +14,9 @@ UPDATES = [
      "link": None, "roles": None},
 ]
 
-PAGES = {"/": "Dashboard", "/login": "Masuk", "/reseller": "Reseller", "/pipeline": "Pipeline", "/order": "Order",
-         "/performa": "Performa", "/meeting": "Meeting Direksi", "/feedback": "Feedback", "/pengaturan": "Pengaturan",
-         "/konten": "Konten"}
+PAGES = {"/": "Dashboard", "/login": "Masuk", "/daftar": "Daftar member", "/reseller": "Data Reseller", "/pipeline": "Pipeline Alur",
+         "/pesanan": "Pesanan", "/performa": "Performa", "/meeting": "Meeting Direksi", "/followup": "Follow-Up & Complaint",
+         "/feedback": "Feedback Reseller", "/cms": "CMS Program", "/pengaturan": "Pengaturan", "/invoice/:id": "Invoice"}
 
 crk = CRKActivity(
     app_name="Reseller Hub", db=get_db, user_dep=current_user,

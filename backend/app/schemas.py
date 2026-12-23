@@ -62,15 +62,22 @@ class ChangePasswordIn(BaseModel):
 # ---------- Reseller ----------
 class ResellerIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-    phone: str = ""
-    area: str = ""
-    channel: str = ""
-    pic: str = ""
+    phone: str = Field(default="", max_length=30)
+    area: str = Field(default="", max_length=80)
+    channel: str = Field(default="", max_length=80)
+    pic: str = Field(default="", max_length=80)
     stage: str = "lead"
-    tierManual: str = ""
-    address: str = ""
+    tierManual: str = Field(default="", max_length=60)
+    address: str = Field(default="", max_length=1000)
     nextFollowUp: str = ""  # yyyy-mm-dd atau ""
-    notes: str = ""
+    notes: str = Field(default="", max_length=5000)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("Nama reseller wajib diisi")
+        return v
 
     @field_validator("stage")
     @classmethod
@@ -109,9 +116,9 @@ class ActivityIn(BaseModel):
     resellerId: str
     type: ActivityType
     date: str = ""  # yyyy-mm-dd, default hari ini
-    qty: int = 0
-    amount: int = 0
-    note: str = ""
+    qty: int = Field(default=0, ge=0, le=1_000_000)
+    amount: int = Field(default=0, ge=0, le=100_000_000_000)
+    note: str = Field(default="", max_length=5000)
     nextFollowUp: str = ""  # hanya untuk followup
     receivedDate: str = ""  # hanya untuk order
     items: list[OrderItem] = []  # hanya untuk order; bila diisi, qty & amount dihitung server
@@ -146,9 +153,9 @@ class OrderUpdateIn(BaseModel):
     status: Optional[str] = None
     receivedDate: Optional[str] = None
     date: Optional[str] = None
-    qty: Optional[int] = None
-    amount: Optional[int] = None
-    note: Optional[str] = None
+    qty: Optional[int] = Field(default=None, ge=0, le=1_000_000)
+    amount: Optional[int] = Field(default=None, ge=0, le=100_000_000_000)
+    note: Optional[str] = Field(default=None, max_length=5000)
     items: Optional[list[OrderItem]] = None
     discount: Optional[int] = Field(default=None, ge=0, le=1_000_000_000)
     shippingFee: Optional[int] = Field(default=None, ge=0, le=1_000_000_000)
@@ -170,8 +177,8 @@ class OrderUpdateIn(BaseModel):
 
 # ---------- CMS / Settings ----------
 class Tier(BaseModel):
-    name: str = Field(min_length=1)
-    minPacks: int = 0
+    name: str = Field(min_length=1, max_length=60)
+    minPacks: int = Field(default=0, ge=0, le=10_000_000)
     benefit: str = ""
 
 

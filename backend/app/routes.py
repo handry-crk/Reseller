@@ -34,10 +34,40 @@ router = APIRouter(prefix="/api")
 
 
 # ================= AUTH & USERS =================
+# Pengaman tebak kata sandi: setelah 8 kali gagal dalam 10 menit (per email + alamat IP), login ditolak sampai jendela itu lewat.
+# Disimpan di memori proses (cukup untuk satu instance; hilang saat server restart).
+LOGIN_MAX_FAILS, LOGIN_WINDOW_SEC = 8, 600
+_login_fails: dict[str, list[float]] = {}
+
+
+def _login_key(email: str, request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "")
+    ip = fwd.split(",")[0].strip() or (request.client.host if request.client else "")
+    return email + "|" + ip
+
+
+def _recent_fails(key: str) -> list[float]:
+    import time
+    now = time.time()
+    xs = [t for t in _login_fails.get(key, []) if now - t < LOGIN_WINDOW_SEC]
+    if xs:
+        _login_fails[key] = xs
+    else:
+        _login_fails.pop(key, None)
+    if len(_login_fails) > 5000:  # jangan sampai tumbuh tanpa batas
+        _login_fails.clear()
+    return xs
+
+
 @router.post("/auth/login")
 async def login(body: LoginIn, request: Request):
+    import time
+    key = _login_key(body.email.lower(), request)
+    if len(_recent_fails(key)) >= LOGIN_MAX_FAILS:
+        raise HTTPException(429, "Terlalu banyak percobaan masuk yang gagal. Coba lagi 10 menit lagi, atau minta Admin mengatur ulang kata sandi.")
     user = await get_db().users.find_one({"email": body.email.lower()})
     if not user or not verify_password(body.password, user["passwordHash"]):
+        _login_fails.setdefault(key, []).append(time.time())
         await crk.record("gagal masuk", user, request, name=body.email.lower()[:80],
                          detail="Kata sandi salah" if user else "Email tidak dikenal")
         raise HTTPException(401, "Email atau kata sandi salah")
@@ -45,6 +75,7 @@ async def login(body: LoginIn, request: Request):
         raise HTTPException(401, "Akun Anda menunggu persetujuan Admin. Hubungi Admin CRK untuk aktivasi.")
     if not user.get("active", True):
         raise HTTPException(401, "Akun dinonaktifkan")
+    _login_fails.pop(key, None)
     await crk.record("masuk", user, request)
     return {"token": make_token(user), "user": public(user)}
 
@@ -249,6 +280,12 @@ async def move_stage(rid: str, body: StageIn, user: dict = Depends(require(*WRIT
 
 @router.delete("/resellers/{rid}")
 async def delete_reseller(rid: str, _: dict = Depends(require("admin", "crm"))):
+    if not await get_db().resellers.find_one({"_id": rid}, {"_id": 1}):
+        raise HTTPException(404, "Reseller tidak ditemukan")
+    # Bukti transfer / ongkir milik pesanan reseller ini ikut dihapus supaya tidak tertinggal di database.
+    order_ids = [a["_id"] async for a in get_db().activities.find({"resellerId": rid, "type": "order"}, {"_id": 1})]
+    if order_ids:
+        await get_db().proofs.delete_many({"_id": {"$in": order_ids + [i + ":ship" for i in order_ids]}})
     await get_db().activities.delete_many({"resellerId": rid})
     # Feedback tetap disimpan (nama pemberi feedback sudah tercatat), hanya tautannya dilepas.
     await get_db().feedback.update_many({"resellerId": rid}, {"$set": {"resellerId": ""}})
@@ -299,7 +336,12 @@ async def create_activity(body: ActivityIn, user: dict = Depends(require(*WRITE_
         doc["items"] = items
         doc.update({k: money[k] for k in ("subtotal", "discount", "shippingFee")})
         doc["status"] = body.status or "to_ship"
-        doc["receivedDate"] = body.receivedDate
+        if body.receivedDate and body.receivedDate < doc["date"]:
+            raise HTTPException(422, "Tanggal diterima tidak boleh sebelum tanggal pesanan")
+        # Pesanan yang langsung dicatat Completed tanpa tanggal diterima: dianggap diterima hari ini (sama seperti saat status diubah).
+        doc["receivedDate"] = body.receivedDate or (today().isoformat() if doc["status"] == "completed" else "")
+        if doc["status"] != "completed":
+            doc["receivedDate"] = ""
         doc["invoiceNo"] = await next_invoice_no(doc["date"][:7])
     await get_db().activities.insert_one(doc)
     orders_after = await get_db().activities.count_documents({"resellerId": body.resellerId, "type": "order"})
@@ -345,6 +387,9 @@ async def update_order(aid: str, body: OrderUpdateIn, user: dict = Depends(requi
         data["receivedDate"] = today().isoformat()
     if "status" in data and data["status"] != "completed":
         data["receivedDate"] = ""
+    final_date, final_recv = data.get("date", a.get("date", "")), data.get("receivedDate", a.get("receivedDate") or "")
+    if final_recv and final_date and final_recv < final_date:
+        raise HTTPException(422, "Tanggal diterima tidak boleh sebelum tanggal pesanan")
     if "date" in data and a.get("invoiceNo") and data["date"][:7] != a.get("date", "")[:7]:
         raise HTTPException(422, "Tanggal pesanan tidak bisa dipindah ke bulan lain karena nomor invoice sudah terbit")
     if "items" in data:
@@ -463,6 +508,11 @@ async def read_cms(_: dict = Depends(current_user)):
 async def write_cms(body: CmsIn, _: dict = Depends(require(*CMS_ROLES))):
     data = body.model_dump()
     data["tiers"] = sorted(data["tiers"], key=lambda t: t["minPacks"])
+    tier_names = [t["name"].strip().lower() for t in data["tiers"]]
+    if len(set(tier_names)) != len(tier_names):
+        raise HTTPException(422, "Nama tier tidak boleh sama")
+    for t in data["tiers"]:
+        t["name"] = t["name"].strip()
     seen = set()
     for p in data.get("products", []):
         p["name"] = p["name"].strip()
@@ -560,7 +610,9 @@ async def read_settings(_: dict = Depends(current_user)):
 async def write_settings(body: SettingsIn, _: dict = Depends(require("admin"))):
     data = body.model_dump()
     for k in ("pic", "channel", "area"):
-        data[k] = [x.strip() for x in data[k] if x.strip()]
+        data[k] = list(dict.fromkeys(x.strip() for x in data[k] if x.strip()))
+        if not data[k]:
+            raise HTTPException(422, {"pic": "Daftar PIC", "channel": "Daftar channel", "area": "Daftar area"}[k] + " minimal berisi satu")
     data["emailDomains"] = [d.strip().lower().lstrip("@") for d in data.get("emailDomains", []) if d.strip()]
     if not data["emailDomains"]:
         raise HTTPException(422, "Minimal satu domain email harus diisi")
@@ -780,6 +832,7 @@ async def seed(_: dict = Depends(require("admin"))):
 @router.post("/admin/wipe")
 async def wipe(_: dict = Depends(require("admin"))):
     await get_db().activities.delete_many({})
+    await get_db().proofs.delete_many({})
     await get_db().feedback.delete_many({})
     await get_db().resellers.delete_many({})
     return {"ok": True}

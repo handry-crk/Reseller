@@ -6,6 +6,7 @@ import { fmtN, fmtRp } from '../lib/api'
 import { useStore } from '../lib/store'
 import { useDrawer } from '../lib/useDrawer'
 import { useFlashNew } from '../lib/motion'
+import { downloadCSV } from '../lib/sheetFile'
 
 export default function Resellers() {
   const { meta, resellers, can, stageOf, notify } = useStore()
@@ -30,8 +31,7 @@ export default function Resellers() {
   const exportCSV = () => {
     const h = ['Nama', 'Tgl Daftar', 'WA', 'Area', 'Channel', 'PIC', 'Tahap', 'Tier', 'Status', 'Order', 'Pack', 'Revenue', 'Order Terakhir', 'Follow-up']
     const lines = [h, ...rows.map(r => [r.name, r.joinedDate, r.phone, r.area, r.channel, r.pic, stageOf(r.stage).label, r.tier, r.status, r.ordersCount, r.totalPacks, r.totalRevenue, r.lastOrderDate, r.nextFollowUp])]
-    const csv = lines.map(l => l.map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(',')).join('\n')
-    const a = document.createElement('a'); a.href = 'data:text/csv;charset=utf-8,﻿' + encodeURIComponent(csv); a.download = 'reseller.csv'; a.click()
+    downloadCSV('reseller.csv', lines)
     notify('CSV diunduh')
   }
   return (

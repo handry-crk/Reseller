@@ -56,8 +56,10 @@ export async function readSheetFile(file) {
 }
 
 /** Unduh data sebagai CSV yang langsung terbuka rapi di Excel (BOM UTF-8). */
+// Teks yang diawali = + - @ diberi tanda petik supaya Excel tidak menjalankannya sebagai rumus (angka biasa dibiarkan).
+export const csvSafe = (v) => { const s = String(v ?? ''); return /^[=+\-@]/.test(s) && !/^[+-]?\d+([.,]\d+)?$/.test(s) ? "'" + s : s }
 export function downloadCSV(filename, lines) {
-  const csv = lines.map(l => l.map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(',')).join('\r\n')
+  const csv = lines.map(l => l.map(v => '"' + csvSafe(v).replace(/"/g, '""') + '"').join(',')).join('\r\n')
   const url = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }))
   const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 1000)

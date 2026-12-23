@@ -38,7 +38,7 @@ NEW_ACCOUNT_SHOWS = 5
 VIEW_DEDUP_MINUTES = 30
 KINDS = ("masuk", "aktivasi", "gagal masuk", "keluar", "halaman", "pengumuman")
 PAGE_RX = re.compile(r"^/[A-Za-z0-9/_:.-]{0,79}$")
-LINK_RX = re.compile(r"^/[A-Za-z0-9/_:.?=&#-]{0,119}$")
+LINK_RX = re.compile(r"^/(?!/)[A-Za-z0-9/_:.?=&#-]{0,119}$")  # "//situs-lain" ditolak: tautan hanya ke halaman app ini
 C_LOG, C_ANN, C_READ = "crk_activity", "crk_announcements", "crk_reads"
 
 
@@ -428,6 +428,9 @@ class CRKActivity:
             w.writerow(["waktu_wib", "jenis", "nama", "peran", "halaman", "detail", "perangkat"] + (["ip"] if show_ip else []))
             for x in xs:
                 rr = _row(x, show_ip)
+                # Sel yang diawali = + - @ diberi tanda petik supaya Excel tidak menjalankannya sebagai rumus.
+                safe = lambda v: ("'" + v) if isinstance(v, str) and v[:1] in "=+-@" else v
+                rr = {k: safe(v) for k, v in rr.items()}
                 w.writerow([wib_str(rr["at"]), rr["kind"], rr["user"], rr["role_label"], rr["page_label"] or rr["page"],
                             rr["detail"], rr["device"]] + ([rr.get("ip")] if show_ip else []))
             return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
