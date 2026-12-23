@@ -33,6 +33,8 @@ const toast = async (p) => { await p.waitForTimeout(250); return (await p.locato
 
 ;(async () => {
   const b = await chromium.launch()
+  // Pop-up pengumuman "Yang baru" (standar CRK, diuji terpisah) menutupi layar saat login; dimatikan di tes ini.
+  { const nc = b.newContext.bind(b); b.newContext = async (o) => { const c = await nc(o); await c.route('**/crk-notif.js', r => r.abort()); return c } }
   const adm = await api('/api/auth/login', { method: 'POST', body: { email: 'admin@crk.local', password: 'admin123' } })
   const T = adm.data?.token
   const meta = (await api('/api/meta', { token: T })).data
@@ -726,6 +728,23 @@ const toast = async (p) => { await p.waitForTimeout(250); return (await p.locato
   const pTxt2 = pdfText(await fbPdf2.path())
   if (pTxt2 !== null) ok(pTxt2.includes('Filter: kategori Harga') && pTxt2.includes(`Daftar feedback (${fbHarga})`) && !pTxt2.includes('Toko Excel Satu'), 'PDF mengikuti filter yang aktif (kategori Harga)')
   await a.locator('select[aria-label="Filter kategori"]').selectOption(''); await a.waitForTimeout(600)
+  // teks panjang: dipotong di tabel, dibaca lewat panel
+  const longFb = 'izin menyampaikan sedikit cerita dari pengalaman saya sebelumnya ya kak. sekitar 2 tahun lalu saat cimol bojot aa baru ada di bandung saya coba bawa ke bekasi sebagai reseller. waktu itu sop nya diberikan melalui ppt saja. '.repeat(6).trim()
+  const lf = (await api('/api/feedback', { method: 'POST', token: T, body: { resellerName: 'Reseller Cerita Panjang', category: 'Pelayanan', text: longFb, source: 'WhatsApp' } })).data
+  await a.reload(); await a.waitForSelector('[data-testid=feedback-table]')
+  const lRow = a.locator('[data-testid=feedback-table] tbody tr', { hasText: 'Reseller Cerita Panjang' })
+  const lBox = await lRow.boundingBox(), sBox = await a.locator('[data-testid=feedback-table] tbody tr', { hasText: 'Warung Tanpa Akun' }).boundingBox()
+  ok(lBox.height < 140 && lBox.height < sBox.height + 90, `feedback ${longFb.length} karakter tidak lagi membuat baris tabel memanjang (tinggi ${Math.round(lBox.height)}px)`)
+  ok((await lRow.locator('button:has-text("Baca selengkapnya")').count()) === 1 && (await a.locator('[data-testid=feedback-table] tbody tr', { hasText: 'Warung Tanpa Akun' }).locator('button:has-text("Baca selengkapnya")').count()) === 0, 'tombol "Baca selengkapnya" hanya muncul di teks panjang')
+  await lRow.locator('button:has-text("Baca selengkapnya")').click(); await a.waitForSelector('[data-testid=feedback-read]')
+  const rd = a.locator('[data-testid=feedback-read]')
+  ok((await rd.locator('[data-testid=feedback-read-text] p').count()) >= 4 && (await rd.locator('[data-testid=feedback-read-text]').textContent()).replace(/\s+/g, '') === longFb.replace(/\s+/g, ''), 'panel baca: teks utuh, dipecah jadi beberapa paragraf')
+  ok((await rd.textContent()).includes('Reseller Cerita Panjang') && (await rd.textContent()).includes('Pelayanan') && (await rd.textContent()).includes('Belum ada tindak lanjut'), 'panel baca: nama, kategori, status tindak lanjut tampil')
+  await rd.locator('button:has-text("Ubah / isi tindak lanjut")').click(); await a.waitForSelector('[data-testid=feedback-form]')
+  ok((await a.inputValue('textarea[aria-label="Isi feedback"]')) === longFb, 'dari panel baca bisa langsung ke form ubah, isi tidak berubah')
+  await a.click('[data-testid=feedback-form] button:has-text("Batal")'); await a.waitForTimeout(400)
+  await api('/api/feedback/' + lf.id, { method: 'DELETE', token: T })
+  await a.reload(); await a.waitForSelector('[data-testid=feedback-table]')
   // impor PDF: laporan Export PDF (beberapa halaman, teks terpotong baris) dibaca kembali menjadi feedback yang sama
   const longTxt = 'Pembeli suka varian Mozza Balado tetapi minta kemasan lebih besar dan pengiriman lebih cepat ke luar kota karena sering telat'
   const pdfSeed = []

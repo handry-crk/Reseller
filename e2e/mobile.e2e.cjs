@@ -4,6 +4,8 @@ const U = process.argv[2] || 'http://localhost:8000'
 const res = []; const ok = (c, m) => { res.push(!!c); console.log((c ? '✓ ' : '✗ ') + m) }
 ;(async () => {
   const b = await chromium.launch(); const errs = []
+  // Pop-up pengumuman "Yang baru" (standar CRK, diuji terpisah) menutupi layar saat login; dimatikan di tes ini.
+  { const nc = b.newContext.bind(b); b.newContext = async (o) => { const c = await nc(o); await c.route('**/crk-notif.js', r => r.abort()); return c } }
   for (const [label, vp] of [['HP 390×844', { width: 390, height: 844 }], ['HP kecil 360×640', { width: 360, height: 640 }]]) {
     console.log('\n== ' + label)
     const ctx = await b.newContext({ viewport: vp, isMobile: true, hasTouch: true, deviceScaleFactor: 2, reducedMotion: 'reduce' })

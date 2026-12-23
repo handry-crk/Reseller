@@ -3,7 +3,7 @@
 const {chromium}=require('playwright');
 const assert=(c,m)=>{if(!c){throw new Error('GAGAL: '+m)} console.log('✓ '+m)};
 (async()=>{
-const b=await chromium.launch();const p=await b.newPage({viewport:{width:1400,height:950}});const errs=[];
+const b=await chromium.launch();const p=await (await b.newContext({viewport:{width:1400,height:950}})).newPage();await p.route('**/crk-notif.js',r=>r.fulfill({body:'',contentType:'text/javascript'}));const errs=[];
 p.on('pageerror',e=>errs.push('PAGE: '+e.message));p.on('console',m=>{if(m.type()==='error')errs.push('CONSOLE: '+m.text())});
 const U='http://localhost:8000';
 await p.goto(U);await p.fill('input[type=email]','admin@crk.local');await p.fill('input[type=password]','admin123');await p.click('button:has-text("Masuk")');

@@ -10,6 +10,54 @@ import { useStore } from '../lib/store'
 import { useDrawer } from '../lib/useDrawer'
 
 const Stars = ({ n }) => n ? <span className="whitespace-nowrap text-brick" title={`Rating ${n} dari 5`} aria-label={`Rating ${n} dari 5`}>{'★'.repeat(n)}<span className="text-line">{'★'.repeat(5 - n)}</span></span> : <span className="text-ink-3">–</span>
+const LONG = 160  // lebih dari ini, teks dipotong di tabel dan dibuka lewat "Baca selengkapnya"
+/** Teks panjang tanpa baris baru dipecah jadi paragraf pendek (tiap ±3 kalimat) supaya enak dibaca. Hanya tampilan; data tidak diubah. */
+export const toParagraphs = (text) => {
+  const t = String(text || '').trim()
+  if (/\n/.test(t) || t.length < 320) return t.split(/\n+/).map(x => x.trim()).filter(Boolean)
+  const sentences = t.match(/[^.!?]+[.!?]+(?=\s|$)|[^.!?]+$/g) || [t]
+  const out = []
+  let cur = ''
+  sentences.forEach((x, i) => { cur += x; if ((i + 1) % 3 === 0 || cur.length > 380) { out.push(cur.trim()); cur = '' } })
+  if (cur.trim()) out.push(cur.trim())
+  return out
+}
+/** Sel teks di tabel: maksimal beberapa baris; sisanya dibuka di panel baca. */
+const Clip = ({ text, lines = 3, onMore, label }) => {
+  if (!text) return <span className="text-ink-3">-</span>
+  const long = text.length > LONG || text.split('\n').length > lines
+  return (<>
+    <div className={'whitespace-pre-line break-words ' + (long ? (lines === 2 ? 'line-clamp-2' : 'line-clamp-3') : '')}>{text}</div>
+    {long && <button className="link text-xs mt-1" onClick={onMore} aria-label={label}>Baca selengkapnya</button>}
+  </>)
+}
+
+function FeedbackRead({ f, statusLabel, canEdit, onEdit, onOpenReseller, onClose }) {
+  return (
+    <article data-testid="feedback-read">
+      <div className="text-[11px] font-bold uppercase tracking-[.12em] text-ink-3">Feedback reseller</div>
+      <h2 className="text-xl font-extrabold text-brick pr-8 leading-tight">{f.resellerName}</h2>
+      <div className="flex flex-wrap items-center gap-1.5 mt-2">
+        <span className="tag">{f.date}</span><span className="tag tag-muted">{f.category}</span><span className="tag tag-muted">{f.source}</span>
+        <span className={'tag ' + STATUS_CLS[f.status]}>{statusLabel(f.status)}</span>{f.rating ? <Stars n={f.rating} /> : null}
+      </div>
+      {(f.pic || f.area) && <div className="text-xs text-ink-3 mt-1.5">{[f.area, f.pic && 'PIC ' + f.pic].filter(Boolean).join(' · ')}</div>}
+      <h3 className="text-xs font-bold uppercase tracking-wider text-ink-3 mt-5 mb-2">Isi feedback</h3>
+      <div className="bg-white border border-line rounded-xl px-4 py-3 text-[15px] leading-7 max-w-[68ch] space-y-3" data-testid="feedback-read-text">
+        {toParagraphs(f.text).map((p, i) => <p key={i} className="break-words">{p}</p>)}
+      </div>
+      <h3 className="text-xs font-bold uppercase tracking-wider text-ink-3 mt-5 mb-2">Tindak lanjut</h3>
+      <div className="text-[14px] leading-6 max-w-[68ch] space-y-2">{f.followUp ? toParagraphs(f.followUp).map((p, i) => <p key={i}>{p}</p>) : <span className="text-ink-3">Belum ada tindak lanjut.</span>}</div>
+      <div className="text-[11px] text-ink-3 mt-4">Dicatat oleh {f.by || '-'}{f.imported ? ' · dari impor file' : ''}</div>
+      <div className="sticky bottom-0 -mx-6 px-6 py-3 mt-4 bg-cream border-t border-line flex flex-wrap gap-2 justify-end">
+        {f.linked && <button className="btn btn-ghost" onClick={onOpenReseller}>Lihat data reseller</button>}
+        <button className="btn btn-ghost" onClick={onClose}>Tutup</button>
+        {canEdit && <button className="btn btn-primary" onClick={onEdit}>Ubah / isi tindak lanjut</button>}
+      </div>
+    </article>
+  )
+}
+
 const STATUS_CLS = { new: 'tag-warn', progress: '', done: 'tag-good' }
 const TEMPLATE = [
   ['Tanggal', 'Reseller', 'WA', 'Kategori', 'Rating', 'Feedback', 'Sumber', 'Status', 'Tindak Lanjut'],
@@ -223,23 +271,24 @@ export default function Feedback() {
           <span className="ml-auto text-xs text-ink-3 !min-w-0">{fmtN(rows.length)} feedback</span>
         </div>
         {rows.length ? <div className="overflow-x-auto"><table className="table" data-testid="feedback-table"><thead><tr>
-          <th>Tanggal</th><th>Reseller</th><th>Kategori</th><th>Rating</th><th>Feedback</th><th>Sumber</th><th>Status</th><th>Tindak Lanjut</th><th></th></tr></thead><tbody>
+          <th>Tanggal</th><th>Reseller</th><th>Kategori</th><th>Rating</th><th>Feedback</th><th>Sumber</th><th>Status</th><th>Tindak Lanjut</th><th></th></tr></thead><tbody className="[&_td]:align-top">
           {rows.map(f => <tr key={f.id} className={flash(f.id)}>
             <td className="whitespace-nowrap">{f.date}</td>
             <td>{f.linked ? <button className="link" onClick={() => openDetail(f.resellerId)}>{f.resellerName}</button> : <b>{f.resellerName}</b>}{f.pic && <><br /><small className="text-ink-3">{f.pic}</small></>}</td>
             <td><span className="tag tag-muted">{f.category}</span></td>
             <td><Stars n={f.rating} /></td>
-            <td className="min-w-[220px] max-w-[380px] whitespace-pre-line">{f.text}</td>
+            <td className="min-w-[240px] max-w-[420px]"><Clip text={f.text} onMore={() => setPanel({ read: f })} label={`Baca selengkapnya feedback ${f.resellerName}`} /></td>
             <td className="whitespace-nowrap">{f.source}</td>
             <td>{can.write ? <select className="inp !w-auto !py-1 text-xs" aria-label={`Status feedback ${f.resellerName}`} value={f.status} onChange={e => setSt(f, e.target.value)}>{d.statuses.map(x => <option key={x.id} value={x.id}>{x.label}</option>)}</select>
               : <span className={'tag ' + STATUS_CLS[f.status]}>{statusLabel(f.status)}</span>}</td>
-            <td className="max-w-[220px] whitespace-pre-line text-ink-2">{f.followUp || '-'}</td>
+            <td className="min-w-[140px] max-w-[220px] text-ink-2"><Clip text={f.followUp} lines={2} onMore={() => setPanel({ read: f })} label={`Baca selengkapnya tindak lanjut ${f.resellerName}`} /></td>
             <td className="whitespace-nowrap">{can.write && <button className="btn btn-sm" onClick={() => setPanel(f)}>Ubah</button>}{can.cms && <button className="btn btn-sm btn-ghost ml-1" onClick={() => setDel(f)}>Hapus</button>}</td></tr>)}
         </tbody></table></div> : <Empty>Belum ada feedback yang cocok. {can.write && 'Klik “+ Feedback” untuk isi manual atau “Impor File” untuk unggah dari Excel / CSV / PDF.'}</Empty>}
         {del && <Confirm title={`Hapus feedback dari ${del.resellerName}?`} text="Feedback yang dihapus tidak bisa dikembalikan." yesLabel="Ya, hapus" onYes={remove} onNo={() => setDel(null)} />}
       </div>
       <Drawer open={!!panel} onClose={() => setPanel(null)}>
         {panel === 'import' ? <ImportPanel onCancel={() => setPanel(null)} onDone={(msg) => { setPanel(null); notify(msg); load() }} />
+          : panel?.read ? <FeedbackRead f={panel.read} statusLabel={statusLabel} canEdit={can.write} onClose={() => setPanel(null)} onEdit={() => setPanel(panel.read)} onOpenReseller={() => { const id = panel.read.resellerId; setPanel(null); openDetail(id) }} />
           : panel ? <FeedbackForm key={panel === 'new' ? 'new' : panel.id} initial={panel === 'new' ? null : panel} meta={meta} resellers={resellers} opts={d} onCancel={() => setPanel(null)} onSaved={() => { setPanel(null); load() }} /> : null}
       </Drawer>
       {drawer}
