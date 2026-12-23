@@ -3,11 +3,13 @@
 const {chromium}=require('playwright');
 const assert=(c,m)=>{if(!c){throw new Error('GAGAL: '+m)} console.log('✓ '+m)};
 (async()=>{
-const b=await chromium.launch();const p=await (await b.newContext({viewport:{width:1400,height:950}})).newPage();await p.route('**/crk-notif.js',r=>r.fulfill({body:'',contentType:'text/javascript'}));const errs=[];
-p.on('pageerror',e=>errs.push('PAGE: '+e.message));p.on('console',m=>{if(m.type()==='error')errs.push('CONSOLE: '+m.text())});
+const b=await chromium.launch();const p=await (await b.newContext({viewport:{width:1400,height:950}})).newPage();const errs=[];
+p.on('pageerror',e=>errs.push('PAGE: '+e.message));p.on('console',m=>{if(m.type()==='error'&&!/status of 401/.test(m.text()))errs.push('CONSOLE: '+m.text())}); // 401 = widget "Yang baru" mengecek sesi di halaman login (wajar)
 const U='http://localhost:8000';
 await p.goto(U);await p.fill('input[type=email]','admin@crk.local');await p.fill('input[type=password]','admin123');await p.click('button:has-text("Masuk")');
 await p.waitForSelector('text=Reseller Dashboard');
+// Pop-up "Yang baru" muncul setelah masuk → ditutup seperti pengguna.
+if(await p.locator('.crkn-popup').waitFor({state:'visible',timeout:3000}).then(()=>true).catch(()=>false)){await p.click('.crkn-popup button:has-text("Sudah dibaca")');await p.locator('.crkn-ov').waitFor({state:'detached',timeout:4000});}
 await p.click('a:has-text("Pengaturan")');await p.click('button:has-text("Isi Data Contoh")');await p.waitForTimeout(1500);
 // --- Pesanan Baru dari menu Pesanan
 await p.click('nav a:has-text("Pesanan")');await p.waitForSelector('text=Pesanan Reseller');

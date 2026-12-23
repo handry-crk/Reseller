@@ -363,7 +363,7 @@
     }).then(function () {
       ensureBell(); trackView(); maybePopup();
     }).catch(function (e) {
-      if (e && (e.status === 401 || e.status === 403)) { cfg = null; data = null; lastUser = null; hideAll(); }
+      if (e && (e.status === 401 || e.status === 403)) { cfg = null; data = null; lastUser = null; popupShown = {}; hideAll(); }
     }).then(function () { busy = null; });
     return busy;
   }
@@ -390,7 +390,7 @@
       var t0 = token(), h0 = { 'Content-Type': 'application/json' };
       if (t0) h0['Authorization'] = 'Bearer ' + t0;
       try { fetch(API + '/logout', { method: 'POST', headers: h0, credentials: 'same-origin', keepalive: true, body: '{}' }); } catch (x) { /* */ }
-      cfg = null; data = null; lastUser = null; hideAll();
+      cfg = null; data = null; lastUser = null; popupShown = {}; hideAll(); // keluar → pop-up boleh muncul lagi saat masuk berikutnya (tab yang sama)
       return;
     }
     var t = e.target && e.target.closest && e.target.closest('[data-crk-open]');

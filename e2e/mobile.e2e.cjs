@@ -4,14 +4,18 @@ const U = process.argv[2] || 'http://localhost:8000'
 const res = []; const ok = (c, m) => { res.push(!!c); console.log((c ? '✓ ' : '✗ ') + m) }
 ;(async () => {
   const b = await chromium.launch(); const errs = []
-  // Pop-up pengumuman "Yang baru" (standar CRK, diuji terpisah) menutupi layar saat login; dimatikan di tes ini.
-  { const nc = b.newContext.bind(b); b.newContext = async (o) => { const c = await nc(o); await c.route('**/crk-notif.js', r => r.abort()); return c } }
   for (const [label, vp] of [['HP 390×844', { width: 390, height: 844 }], ['HP kecil 360×640', { width: 360, height: 640 }]]) {
     console.log('\n== ' + label)
     const ctx = await b.newContext({ viewport: vp, isMobile: true, hasTouch: true, deviceScaleFactor: 2, reducedMotion: 'reduce' })
     const p = await ctx.newPage(); p.on('pageerror', e => errs.push(e.message))
     await p.goto(U); await p.fill('input[type=email]', 'admin@crk.local'); await p.fill('input[type=password]', 'admin123'); await p.click('button:has-text("Masuk")')
     await p.waitForSelector('text=Reseller Dashboard')
+    // Pop-up "Yang baru" wajib muncul di login pertama; di HP harus muat di layar dan bisa ditutup.
+    if (await p.locator('.crkn-popup').waitFor({ state: 'visible', timeout: 3000 }).then(() => true).catch(() => false)) {
+      const btn = p.locator('.crkn-popup button:has-text("Sudah dibaca")'), bb = await btn.boundingBox()
+      ok(bb && bb.y + bb.height <= vp.height && bb.x + bb.width <= vp.width, 'pop-up "Yang baru" muat di layar HP, tombol "Sudah dibaca" terlihat')
+      await btn.click(); await p.locator('.crkn-ov').waitFor({ state: 'detached', timeout: 4000 })
+    } else ok(label !== 'HP 390×844', 'pop-up "Yang baru" muncul di login pertama (HP)')
     if (label.startsWith('HP 390')) { await p.click('nav a:has-text("Pengaturan")'); await p.click('button:has-text("Isi Data Contoh")'); await p.waitForTimeout(1200) }
     await p.click('nav a:has-text("Pesanan")'); await p.click('button:has-text("+ Pesanan Baru")'); await p.waitForTimeout(400)
     const d = p.locator('div.fixed.top-0.right-0:not(.translate-x-full)')

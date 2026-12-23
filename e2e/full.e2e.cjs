@@ -26,6 +26,18 @@ async function newPage(b, vp = { width: 1400, height: 950 }) {
 async function login(p, email, pw) {
   await p.goto(U); await p.fill('input[type=email]', email); await p.fill('input[type=password]', pw); await p.click('button:has-text("Masuk")')
   await p.waitForSelector('text=Reseller Dashboard', { timeout: 8000 })
+  ;(popLog[email] = popLog[email] || []).push(await readNew(p))
+}
+// Pop-up "Yang baru" WAJIB muncul setelah masuk selama ada pembaruan yang belum dibaca. Tes menunggunya,
+// mencatat muncul/tidaknya, lalu menutupnya seperti pengguna: klik "Sudah dibaca".
+const popLog = {}
+async function readNew(p) {
+  const pop = p.locator('.crkn-popup')
+  if (!(await pop.waitFor({ state: 'visible', timeout: 3000 }).then(() => true).catch(() => false))) return null
+  const info = { title: await pop.locator('h2').first().textContent(), items: await pop.locator('.crkn-scroll h3').count() }
+  await pop.locator('button:has-text("Sudah dibaca")').click()
+  await p.locator('.crkn-ov').waitFor({ state: 'detached', timeout: 4000 })
+  return info
 }
 const drawer = (p) => p.locator('div.fixed.top-0.right-0:not(.translate-x-full)')
 const nav = async (p, label) => { await p.click(`nav a:has-text("${label}")`); await p.waitForTimeout(400) }
@@ -33,8 +45,6 @@ const toast = async (p) => { await p.waitForTimeout(250); return (await p.locato
 
 ;(async () => {
   const b = await chromium.launch()
-  // Pop-up pengumuman "Yang baru" (standar CRK, diuji terpisah) menutupi layar saat login; dimatikan di tes ini.
-  { const nc = b.newContext.bind(b); b.newContext = async (o) => { const c = await nc(o); await c.route('**/crk-notif.js', r => r.abort()); return c } }
   const adm = await api('/api/auth/login', { method: 'POST', body: { email: 'admin@crk.local', password: 'admin123' } })
   const T = adm.data?.token
   const meta = (await api('/api/meta', { token: T })).data
@@ -836,6 +846,28 @@ const toast = async (p) => { await p.waitForTimeout(250); return (await p.locato
   await nav(vw, 'Meeting Direksi').catch(() => {}); await vw.goto(U + '/meeting'); await vw.waitForSelector('[data-testid=meeting-kpis]'); await vw.keyboard.press('End'); await vw.waitForSelector('[data-testid=meeting-notes]')
   ok((await vw.locator('#mn-highlights').count()) === 0 && (await vw.locator('button:has-text("Simpan Catatan")').count()) === 0, 'Viewer (direksi) bisa membuka meeting, catatan hanya-baca')
   await a.click('a:has-text("Kembali")'); await a.waitForSelector('text=Reseller Dashboard')
+
+  // ================= POP-UP "YANG BARU" =================
+  sec('Pop-up Yang baru')
+  const firstAdmin = popLog['admin@crk.local'][0]
+  ok(firstAdmin && firstAdmin.title.startsWith('Yang baru di') && firstAdmin.items >= 1, `pop-up "Yang baru" muncul saat admin pertama kali masuk (${firstAdmin ? firstAdmin.items : 0} pembaruan)`)
+  const firstSeen = Object.entries(popLog).filter(([, v]) => v[0]).map(([k]) => k), neverSeen = Object.entries(popLog).filter(([, v]) => !v[0]).map(([k]) => k)
+  ok(neverSeen.length === 0, `setiap akun melihat pop-up di login pertamanya (${firstSeen.length} akun${neverSeen.length ? '; TIDAK muncul: ' + neverSeen.join(', ') : ''})`)
+  ok(popLog['admin@crk.local'].slice(1).every(x => x === null), 'setelah "Sudah dibaca", pop-up tidak muncul lagi di login berikutnya')
+  const pu = await newPage(b)
+  const puMail = 'popup' + Date.now() + '@citarasakuliner.com'
+  await api('/api/users', { method: 'POST', token: T, body: { email: puMail, name: 'Uji Popup', role: 'cs', password: 'popup12345' } })
+  await pu.goto(U); await pu.fill('input[type=email]', puMail); await pu.fill('input[type=password]', 'popup12345'); await pu.click('button:has-text("Masuk")')
+  await pu.waitForSelector('.crkn-popup', { timeout: 6000 })
+  ok(await pu.locator('.crkn-popup').isVisible(), 'akun baru: pop-up muncul otomatis setelah masuk')
+  await pu.click('.crkn-popup button:has-text("Ingatkan saat masuk berikutnya")'); await pu.waitForTimeout(500)
+  ok((await pu.locator('.crkn-ov').count()) === 0, '"Ingatkan saat masuk berikutnya" menutup pop-up')
+  await pu.click('text=Keluar'); await pu.waitForSelector('input[type=email]')
+  await pu.fill('input[type=email]', puMail); await pu.fill('input[type=password]', 'popup12345'); await pu.click('button:has-text("Masuk")')
+  ok(await pu.waitForSelector('.crkn-popup', { timeout: 6000 }).then(() => true).catch(() => false), 'belum dibaca → pop-up muncul lagi saat masuk berikutnya')
+  await pu.click('.crkn-popup button:has-text("Sudah dibaca")'); await pu.waitForTimeout(600)
+  await pu.reload(); await pu.waitForSelector('text=Reseller Dashboard'); await pu.waitForTimeout(2500)
+  ok((await pu.locator('.crkn-ov').count()) === 0, 'sudah dibaca → tidak muncul lagi setelah halaman dimuat ulang')
 
   // ================= RINGKASAN =================
   await b.close()
