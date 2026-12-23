@@ -31,7 +31,7 @@ assert((await dr.locator('[data-testid=subtotal]').nth(0).textContent())==='Rp47
 await dr.locator('button:has-text("+ Tambah produk")').click();
 assert(await dr.locator('select[aria-label="Nama produk"]').nth(1).inputValue()==='Mozza Ayam Bawang','baris baru otomatis memilih produk yang belum dipakai');
 await dr.locator('select[aria-label="Nama produk"]').nth(1).selectOption('Mozza BBQ');
-await qty.nth(1).fill('10');await price.nth(1).fill('22000');
+await qty.nth(1).fill('10');await price.nth(1).fill('22000');await dr.locator('#price-reason').fill('Harga khusus uji');
 assert((await dr.locator('[data-testid=subtotal]').nth(1).textContent())==='Rp220.000','subtotal baris 2 dengan harga khusus = 10 × 22.000 = Rp220.000');
 assert((await dr.locator('[data-testid=total-qty]').textContent())==='30 pack','total pesanan = 30 pack');
 assert((await dr.locator('[data-testid=total-amount]').textContent())==='Rp696.000','total dibayar = Rp696.000');

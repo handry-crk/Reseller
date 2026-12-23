@@ -10,7 +10,7 @@ from .crk_setup import crk
 from .defaults import ORDER_STATUSES, STAGES
 from .rules import apply_activity_rules, monthly_revenue, stage_after_order_removed, today
 from . import performance as perf
-from .schemas import ApproveIn, ListsIn, ProofIn, RegisterIn, ActivityIn, ChangePasswordIn, CmsIn, LoginIn, OrderUpdateIn, ResellerIn, SettingsIn, StageIn, UserIn
+from .schemas import WipeIn, ApproveIn, ListsIn, ProofIn, RegisterIn, ActivityIn, ChangePasswordIn, CmsIn, LoginIn, OrderUpdateIn, ResellerIn, SettingsIn, StageIn, UserIn
 from .service import local_date  # noqa: E402
 from .service import (
     activities_by_reseller,
@@ -23,6 +23,7 @@ from .service import (
     now_iso,
     order_money,
     price_items,
+    special_price,
     public,
 )
 PROOF_MIMES = {"image/jpeg", "image/png", "image/webp", "application/pdf"}
@@ -205,7 +206,8 @@ async def delete_user(uid: str, admin: dict = Depends(require("admin"))):
 async def meta(user: dict = Depends(current_user)):
     pending = await get_db().users.count_documents({"status": "pending"}) if user["role"] == "admin" else 0
     return {"stages": STAGES, "orderStatuses": ORDER_STATUSES, "settings": await get_settings(), "cms": await get_cms(),
-            "today": today().isoformat(), "pendingUsers": pending}
+            "today": today().isoformat(), "pendingUsers": pending,
+            "canSeed": demo_data_allowed() or await get_db().resellers.count_documents({}) == 0}
 
 
 # ================= RESELLERS =================
@@ -328,6 +330,18 @@ async def create_activity(body: ActivityIn, user: dict = Depends(require(*WRITE_
         body.amount = money["amount"]
     if body.type == "order" and body.qty <= 0:
         raise HTTPException(422, "Jumlah pack harus lebih dari 0")
+    special = None
+    if body.type == "order":
+        products = (await get_cms()).get("products", [])
+        if not items and products and user["role"] == "cs":
+            raise HTTPException(422, "Pesanan harus berisi rincian produk dari katalog")
+        try:
+            special = special_price(items, body.amount, products, user["role"], user["name"], body.priceReason,
+                                    (await get_settings()).get("maxDiscountPct", 2))
+        except PermissionError as e:
+            raise HTTPException(403, str(e))
+        except ValueError as e:
+            raise HTTPException(422, str(e))
     doc = {"_id": new_id(), "resellerId": body.resellerId, "type": body.type, "date": body.date or today().isoformat(),
            "qty": body.qty, "amount": body.amount, "note": body.note, "by": user["name"], "createdAt": now_iso()}
     if body.type == "complaint":
@@ -342,6 +356,7 @@ async def create_activity(body: ActivityIn, user: dict = Depends(require(*WRITE_
         doc["receivedDate"] = body.receivedDate or (today().isoformat() if doc["status"] == "completed" else "")
         if doc["status"] != "completed":
             doc["receivedDate"] = ""
+        doc["specialPrice"] = special
         doc["invoiceNo"] = await next_invoice_no(doc["date"][:7])
     await get_db().activities.insert_one(doc)
     orders_after = await get_db().activities.count_documents({"resellerId": body.resellerId, "type": "order"})
@@ -411,6 +426,18 @@ async def update_order(aid: str, body: OrderUpdateIn, user: dict = Depends(requi
         raise HTTPException(422, "Pesanan berisi rincian produk: ubah lewat daftar produk, bukan total")
     if "qty" in data and data["qty"] <= 0:
         raise HTTPException(422, "Jumlah pack harus lebih dari 0")
+    reason = data.pop("priceReason", None)
+    if any(k in data for k in ("items", "discount", "amount")):
+        # Harga/diskon berubah → pengaman harga dihitung ulang terhadap katalog saat ini.
+        new_items = data.get("items", a.get("items") or [])
+        try:
+            data["specialPrice"] = special_price(new_items, int(data.get("amount", a.get("amount") or 0)), (await get_cms()).get("products", []),
+                                                 user["role"], user["name"], reason or "", (await get_settings()).get("maxDiscountPct", 2),
+                                                 a.get("specialPrice"))
+        except PermissionError as e:
+            raise HTTPException(403, str(e))
+        except ValueError as e:
+            raise HTTPException(422, str(e))
     data["updatedAt"] = now_iso()
     data["updatedBy"] = user["name"]
     await get_db().activities.update_one({"_id": aid}, {"$set": data})
@@ -795,6 +822,11 @@ async def seed(_: dict = Depends(require("admin"))):
     from datetime import timedelta
     from random import Random
 
+    # Data contoh hanya untuk aplikasi yang masih kosong, supaya tidak tercampur dengan data asli.
+    # (Lingkungan uji boleh memaksa lewat ALLOW_DEMO_DATA=1.)
+    if not demo_data_allowed() and await get_db().resellers.count_documents({}) > 0:
+        raise HTTPException(409, "Data contoh hanya bisa diisi saat aplikasi masih kosong. Sudah ada data reseller, jadi data contoh tidak ditambahkan.")
+
     rnd = Random(7)
     settings, cms = await get_settings(), await get_cms()
     prods = cms.get("products") or []
@@ -829,10 +861,26 @@ async def seed(_: dict = Depends(require("admin"))):
     return {"ok": True, "inserted": len(names)}
 
 
+def demo_data_allowed() -> bool:
+    import os
+    return os.getenv("ALLOW_DEMO_DATA") == "1"
+
+
+WIPE_PHRASE = "HAPUS SEMUA"
+
+
 @router.post("/admin/wipe")
-async def wipe(_: dict = Depends(require("admin"))):
+async def wipe(body: WipeIn, request: Request, admin: dict = Depends(require("admin"))):
+    """Hapus semua reseller, aktivitas, bukti, dan feedback. Wajib kata sandi Admin + mengetik HAPUS SEMUA."""
+    if body.confirm.strip().upper() != WIPE_PHRASE:
+        raise HTTPException(422, f"Ketik {WIPE_PHRASE} untuk melanjutkan")
+    if not verify_password(body.password, admin["passwordHash"]):
+        raise HTTPException(403, "Kata sandi salah. Data tidak dihapus.")
+    counts = {"reseller": await get_db().resellers.count_documents({}), "aktivitas": await get_db().activities.count_documents({}),
+              "feedback": await get_db().feedback.count_documents({})}
+    await get_db().config.update_one({"_id": "wipe-log"}, {"$push": {"entries": {"by": admin["name"], "at": now_iso(), **counts}}}, upsert=True)
     await get_db().activities.delete_many({})
     await get_db().proofs.delete_many({})
     await get_db().feedback.delete_many({})
     await get_db().resellers.delete_many({})
-    return {"ok": True}
+    return {"ok": True, "deleted": counts}

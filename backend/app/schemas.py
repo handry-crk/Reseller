@@ -125,6 +125,7 @@ class ActivityIn(BaseModel):
     discount: int = Field(default=0, ge=0, le=1_000_000_000)  # potongan harga (Rp), mengurangi revenue
     shippingFee: int = Field(default=0, ge=0, le=1_000_000_000)  # ongkir (Rp), ditagih ke reseller, bukan revenue
     status: str = ""  # hanya untuk order: to_ship | shipping | completed
+    priceReason: str = Field(default="", max_length=500)  # alasan harga khusus (wajib bila potongan melebihi batas)
 
     @field_validator("status")
     @classmethod
@@ -159,6 +160,7 @@ class OrderUpdateIn(BaseModel):
     items: Optional[list[OrderItem]] = None
     discount: Optional[int] = Field(default=None, ge=0, le=1_000_000_000)
     shippingFee: Optional[int] = Field(default=None, ge=0, le=1_000_000_000)
+    priceReason: Optional[str] = Field(default=None, max_length=500)
 
     @field_validator("status")
     @classmethod
@@ -228,6 +230,11 @@ class ListsIn(BaseModel):
     area: list[str]
 
 
+class WipeIn(BaseModel):
+    password: str = ""
+    confirm: str = ""
+
+
 class ProofIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     mime: str
@@ -241,6 +248,7 @@ class SettingsIn(BaseModel):
     pasifDays: int = Field(default=30, ge=1)
     churnDays: int = Field(default=90, ge=1)
     followUpDays: int = Field(default=14, ge=0)
+    maxDiscountPct: float = Field(default=2, ge=0, le=100)
     company: CompanyIn = CompanyIn()
     emailDomains: list[str] = ["citarasakuliner"]
 

@@ -30,6 +30,10 @@ const res = []; const ok = (c, m) => { res.push(!!c); console.log((c ? '✓ ' : 
     ok(over <= 1, 'tidak ada geser ke samping di form (kelebihan ' + over + 'px)')
     for (let i = 0; i < 2; i++) ok(await inView(d.locator('[data-testid=subtotal]').nth(i)), `subtotal baris ${i + 1} terlihat utuh di layar`)
     ok(await inView(d.locator('button[aria-label="Hapus baris"]:visible').first()), 'tombol hapus baris terlihat')
+    // potongan 3,87% > 2% → Admin wajib isi alasan harga khusus
+    await d.locator('#price-reason').scrollIntoViewIfNeeded(); await d.locator('#price-reason').fill('Diskon uji tampilan HP')
+    const prb = await d.locator('#price-reason').boundingBox()
+    ok(prb && prb.x >= 0 && prb.x + prb.width <= vp.width + 1, 'kolom alasan harga khusus muat di lebar layar HP')
     await d.locator('textarea').last().scrollIntoViewIfNeeded(); await d.locator('textarea').last().fill('Pick up')
     ok(await inView(d.locator('[data-testid=save-bar] button:has-text("Simpan Pesanan")')), 'saat mengisi Catatan (paling bawah), tombol Simpan tetap terlihat')
     await d.locator('select[aria-label="Reseller"]').scrollIntoViewIfNeeded()

@@ -11,6 +11,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
 
 os.environ.setdefault("ALLOW_DEFAULT_SECRET", "1")
+os.environ.setdefault("ALLOW_DEMO_DATA", "1")  # tes boleh mengisi data contoh di atas data yang ada
 
 import uvicorn  # noqa: E402
 from mongomock_motor import AsyncMongoMockClient  # noqa: E402

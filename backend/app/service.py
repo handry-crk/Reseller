@@ -114,6 +114,36 @@ def price_items(items: list[dict], products: list[dict]) -> tuple[list[dict], in
     return out, sum(i["qty"] for i in out), sum(i["subtotal"] for i in out)
 
 
+PRICE_APPROVER_ROLES = ("admin", "crm")
+
+
+def special_price(items: list[dict], amount: int, products: list[dict], role: str, by: str, reason: str, max_pct: float,
+                  previous: dict | None = None) -> dict | None:
+    """Pengaman harga: bandingkan nilai pesanan dengan harga katalog.
+
+    potongan % = 1 − amount / Σ(qty × harga katalog). amount sudah dikurangi kolom Diskon; ongkir tidak dihitung.
+    ≤ batas (Pengaturan → maxDiscountPct)  → None (pesanan biasa).
+    > batas, peran CS                      → PermissionError (harus disimpan Admin/CRM).
+    > batas, Admin/CRM                     → wajib alasan; dikembalikan catatan "harga khusus" untuk disimpan di pesanan.
+    """
+    catalog = {p["name"]: int(p["price"]) for p in products}
+    base = sum(int(i["qty"]) * catalog.get(i["product"], int(i["price"])) for i in items)
+    if base <= 0:
+        return None
+    raw = (1 - amount / base) * 100
+    if raw <= float(max_pct) + 1e-9:  # dibandingkan sebelum dibulatkan, supaya 2,004% tidak lolos sebagai 2%
+        return None
+    pct = max(round(raw, 2), round(float(max_pct) + 0.01, 2))  # jangan sampai tampil sama dengan batasnya
+    pct_txt = f"{pct:g}".replace(".", ",")
+    lim_txt = f"{float(max_pct):g}".replace(".", ",")
+    if role not in PRICE_APPROVER_ROLES:
+        raise PermissionError(f"Potongan {pct_txt}% dari harga katalog melebihi batas {lim_txt}%. Harga khusus harus disimpan oleh Admin atau CRM.")
+    reason = (reason or "").strip() or ((previous or {}).get("reason") or "")
+    if len(reason) < 5:
+        raise ValueError(f"Potongan {pct_txt}% dari harga katalog melebihi batas {lim_txt}%. Isi alasan harga khusus (minimal 5 huruf).")
+    return {"pct": pct, "catalogTotal": base, "reason": reason, "by": by, "at": now_iso()}
+
+
 def order_money(subtotal: int, discount: int, shipping: int) -> dict:
     """amount (revenue) = subtotal produk − diskon; total dibayar = amount + ongkir."""
     if discount > subtotal:

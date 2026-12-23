@@ -16,6 +16,7 @@ export default function Settings() {
   const [uf, setUf] = useState(null) // form user
   const [confirm, setConfirm] = useState(null)
   const [pw, setPw] = useState('')
+  const [wipe, setWipe] = useState({ password: '', confirm: '' })
   useEffect(() => { if (meta && !listsDirty) setLists({ pic: [...meta.settings.pic], channel: [...meta.settings.channel], area: [...meta.settings.area] }) }, [meta]) // eslint-disable-line
   useEffect(() => { if (meta && !s) { const x = meta.settings; setS({ ...x, pic: x.pic.join(', '), channel: x.channel.join(', '), area: x.area.join(', '), company: { ...x.company }, emailDomains: (x.emailDomains || []).join(', ') }) } }, [meta]) // eslint-disable-line
   const loadUsers = () => can.admin && api('/api/users').then(setUsers).catch(() => {})
@@ -24,7 +25,7 @@ export default function Settings() {
   const ro = !can.admin
   const set = (k) => (e) => setS({ ...s, [k]: e.target.value })
   const split = (v) => v.split(',').map(x => x.trim()).filter(Boolean)
-  const save = () => run(() => api('/api/settings', { method: 'PUT', body: { ...cleanLists(lists), pasifDays: +s.pasifDays || 30, churnDays: +s.churnDays || 90, followUpDays: +s.followUpDays || 14, company: s.company, emailDomains: split(s.emailDomains) } }), 'Pengaturan tersimpan').then(() => {}, () => {})
+  const save = () => run(() => api('/api/settings', { method: 'PUT', body: { ...cleanLists(lists), pasifDays: +s.pasifDays || 30, churnDays: +s.churnDays || 90, followUpDays: +s.followUpDays || 14, maxDiscountPct: s.maxDiscountPct === '' || Number.isNaN(+s.maxDiscountPct) ? 2 : +s.maxDiscountPct, company: s.company, emailDomains: split(s.emailDomains) } }), 'Pengaturan tersimpan').then(() => {}, () => {})
   const cleanLists = (l) => Object.fromEntries(['pic', 'channel', 'area'].map(k => [k, l[k].map(x => x.trim()).filter(Boolean)]))
   const saveLists = () => run(() => api('/api/settings/lists', { method: 'PUT', body: cleanLists(lists) }), 'Daftar PIC, channel & area tersimpan').then(() => setListsDirty(false), () => {})
   const editList = (k, fn) => { setLists(l => ({ ...l, [k]: fn(l[k]) })); setListsDirty(true) }
@@ -64,6 +65,8 @@ export default function Settings() {
             <div><label className="lbl">Pasif jika tidak order (hari)</label><input className="inp" type="number" value={s.pasifDays} onChange={set('pasifDays')} readOnly={ro} /></div>
             <div><label className="lbl">Churn jika tidak order (hari)</label><input className="inp" type="number" value={s.churnDays} onChange={set('churnDays')} readOnly={ro} /></div>
             <div className="col-span-2"><label className="lbl">Follow-up setelah order pertama (hari)</label><input className="inp" type="number" value={s.followUpDays} onChange={set('followUpDays')} readOnly={ro} /></div>
+            <div className="col-span-2"><label className="lbl" htmlFor="max-disc">Potongan harga maksimal yang boleh disimpan CS (%)</label><input id="max-disc" className="inp" type="number" min="0" max="100" step="0.5" value={s.maxDiscountPct ?? 2} onChange={set('maxDiscountPct')} readOnly={ro} />
+              <div className="text-[11px] text-ink-3 mt-1">Dihitung dari harga katalog: harga per pack yang diturunkan + kolom Diskon (ongkir tidak dihitung). Di atas batas ini, pesanan hanya bisa disimpan Admin/CRM dengan alasan, dan ditandai “Harga khusus”.</div></div>
           </div></div>
         <div className="card lg:col-span-2"><h3 className="card-title">Data Perusahaan (untuk invoice)</h3><div className="hint">Tampil di kop invoice resmi yang dicetak dari halaman Pesanan</div>
           <div className="grid md:grid-cols-2 gap-3">
@@ -79,9 +82,21 @@ export default function Settings() {
           <label className="lbl">Ganti kata sandi</label>
           <div className="flex gap-2"><input className="inp" type="password" placeholder="min. 6 karakter" value={pw} onChange={e => setPw(e.target.value)} />
             <button className="btn btn-sm whitespace-nowrap" onClick={() => api('/api/auth/password', { method: 'POST', body: { password: pw } }).then(() => { notify('Kata sandi diganti'); setPw('') }).catch(e => notify('Gagal: ' + e.message))}>Simpan</button></div></div>
-        {can.admin && <div className="card"><h3 className="card-title">Data</h3><div className="hint">Isi contoh data untuk uji coba, atau hapus semua data reseller.</div>
-          <div className="flex gap-2 flex-wrap"><button className="btn" onClick={() => run(() => api('/api/admin/seed', { method: 'POST' }), 'Data contoh dimuat').catch(() => {})}>Isi Data Contoh</button><button className="btn btn-danger" onClick={() => setConfirm('wipe')}>Hapus Semua Reseller</button></div>
-          {confirm === 'wipe' && <Confirm title="Hapus semua reseller & aktivitas?" text="Tidak bisa dibatalkan." yesLabel="Ya, hapus semua" onNo={() => setConfirm(null)} onYes={() => run(() => api('/api/admin/wipe', { method: 'POST' }), 'Semua data dihapus').then(() => setConfirm(null), () => {})} />}</div>}
+        {can.admin && <div className="card" data-testid="data-card"><h3 className="card-title">Data</h3>
+          <div className="hint">{meta.canSeed ? 'Aplikasi masih kosong: Anda bisa mengisi data contoh untuk uji coba.' : 'Data contoh hanya bisa diisi saat aplikasi masih kosong, supaya tidak tercampur dengan data asli.'}</div>
+          <div className="flex gap-2 flex-wrap">
+            {meta.canSeed && <button className="btn" onClick={() => run(() => api('/api/admin/seed', { method: 'POST' }), 'Data contoh dimuat').catch(() => {})}>Isi Data Contoh</button>}
+            {resellers.length > 0 && confirm !== 'wipe' && <button className="btn btn-danger" onClick={() => { setWipe({ password: '', confirm: '' }); setConfirm('wipe') }}>Hapus Semua Data…</button>}
+          </div>
+          {confirm === 'wipe' && <form data-testid="wipe-form" className="mt-3 rounded-lg border border-brick bg-brick-soft p-3" onSubmit={e => { e.preventDefault(); run(() => api('/api/admin/wipe', { method: 'POST', body: wipe }), 'Semua data dihapus').then(() => setConfirm(null), () => {}) }}>
+            <div className="text-[13px] font-bold text-brick">Hapus {resellers.length} reseller beserta semua pesanan, bukti transfer, aktivitas, dan feedback?</div>
+            <div className="text-xs text-ink-2 mt-1">Tindakan ini tidak bisa dibatalkan dan tidak ada cadangan otomatis. Akun pengguna, CMS, dan Pengaturan tidak ikut terhapus.</div>
+            <div className="grid sm:grid-cols-2 gap-2 mt-2">
+              <div><label className="lbl" htmlFor="wipe-confirm">Ketik HAPUS SEMUA</label><input id="wipe-confirm" className="inp" autoComplete="off" value={wipe.confirm} onChange={e => setWipe({ ...wipe, confirm: e.target.value })} /></div>
+              <div><label className="lbl" htmlFor="wipe-pass">Kata sandi Anda</label><input id="wipe-pass" className="inp" type="password" autoComplete="current-password" value={wipe.password} onChange={e => setWipe({ ...wipe, password: e.target.value })} /></div>
+            </div>
+            <div className="flex gap-2 mt-3"><button className="btn btn-danger btn-sm" disabled={wipe.confirm.trim().toUpperCase() !== 'HAPUS SEMUA' || !wipe.password}>Hapus semua data</button><button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirm(null)}>Batal</button></div>
+          </form>}</div>}
         {can.admin && <div id="pengguna" className="card lg:col-span-2 scroll-mt-4"><h3 className="card-title">Pengguna</h3><div className="hint">Admin: semua akses · CRM: data + CMS · CS: data reseller & aktivitas · Gudang: monitoring & status pesanan · Viewer: hanya lihat</div>
           {users.some(u => u.status === 'pending') && <div className="rounded-lg border border-brick bg-brick-soft p-3 mb-4">
             <div className="text-[13px] font-bold mb-2">Menunggu persetujuan ({users.filter(u => u.status === 'pending').length})</div>

@@ -23,5 +23,6 @@ async def test_login_logged_and_access():
         assert ("masuk", "") in kinds and ("gagal masuk", "Kata sandi salah") in kinds and ("gagal masuk", "Email tidak dikenal") in kinds
         assert "ip" in rows[0]
         u = (await c.get("/api/crk/updates", headers=h)).json()
-        assert u["unread"] == 1 and u["popup"]
+        from app.crk_setup import UPDATES
+        assert u["unread"] == len(UPDATES) and u["popup"]  # semua entri "Yang baru" belum dibaca saat login pertama
         assert (await c.get("/api/crk/activity")).status_code == 401

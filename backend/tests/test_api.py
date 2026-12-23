@@ -4,6 +4,7 @@ from datetime import timedelta
 import os
 
 os.environ["ALLOW_DEFAULT_SECRET"] = "1"
+os.environ["ALLOW_DEMO_DATA"] = "1"
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -243,7 +244,8 @@ async def test_order_items_totals_computed_server_side(client):
     body = {"resellerId": r["id"], "type": "order", "qty": 1, "amount": 1,  # nilai palsu dari klien harus diabaikan
             "items": [{"product": "Mozza Balado", "qty": 20, "price": 23800},
                       {"product": "Mozza BBQ", "qty": 10, "price": 22000},
-                      {"product": "Mozza Balado", "qty": 5, "price": 23800}]}  # baris kembar digabung
+                      {"product": "Mozza Balado", "qty": 5, "price": 23800}],  # baris kembar digabung
+            "priceReason": "Harga khusus uji"}
     a = (await client.post("/api/activities", json=body)).json()["activity"]
     assert a["qty"] == 35 and a["amount"] == 25 * 23800 + 10 * 22000 == 815000
     assert [(i["product"], i["qty"], i["subtotal"]) for i in a["items"]] == [("Mozza Balado", 25, 595000), ("Mozza BBQ", 10, 220000)]
@@ -291,7 +293,7 @@ PNG_1PX = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEh
 async def test_order_discount_shipping(client):
     r = await make_reseller(client)
     body = {"resellerId": r["id"], "type": "order", "items": [{"product": "Mozza Balado", "qty": 10, "price": 23800}],
-            "discount": 18000, "shippingFee": 25000}
+            "discount": 18000, "shippingFee": 25000, "priceReason": "Diskon uji"}
     a = (await client.post("/api/activities", json=body)).json()["activity"]
     assert a["subtotal"] == 238000 and a["discount"] == 18000 and a["shippingFee"] == 25000
     assert a["amount"] == 220000 and a["totalPaid"] == 245000  # revenue tanpa ongkir; dibayar = revenue + ongkir
@@ -307,8 +309,8 @@ async def test_order_discount_shipping(client):
     res = (await client.put(f"/api/activities/{a['id']}", json={"shippingFee": 0, "discount": 0})).json()
     assert res["amount"] == 238000 and res["totalPaid"] == 238000
     # ubah item -> diskon lama dipertahankan
-    await client.put(f"/api/activities/{a['id']}", json={"discount": 8000})
-    res = (await client.put(f"/api/activities/{a['id']}", json={"items": [{"product": "Mozza BBQ", "qty": 5, "price": 20000}]})).json()
+    await client.put(f"/api/activities/{a['id']}", json={"discount": 8000, "priceReason": "Diskon uji"})
+    res = (await client.put(f"/api/activities/{a['id']}", json={"items": [{"product": "Mozza BBQ", "qty": 5, "price": 20000}]})).json()  # alasan lama dipakai ulang
     assert res["subtotal"] == 100000 and res["amount"] == 92000
     assert (await client.put(f"/api/activities/{a['id']}", json={"discount": 100001})).status_code == 422
 
@@ -781,3 +783,85 @@ async def test_audit_notif_link_labels_csv(client):
     await client.post("/api/auth/login", json={"email": '=HYPERLINK("http://x","y")@a', "password": "x"})
     csv_text = (await client.get("/api/crk/activity.csv")).text
     assert "'=hyperlink" in csv_text and ",=hyperlink" not in csv_text
+
+
+# ---------------- Pengaman harga & data (23 Des 2026) ----------------
+async def _as(client, role):
+    email = f"{role}pg@citarasakuliner.com"
+    await client.post("/api/users", json={"email": email, "name": role.upper() + " PG", "role": role, "password": "pass123456"})
+    tok = (await client.post("/api/auth/login", json={"email": email, "password": "pass123456"})).json()["token"]
+    return {"Authorization": "Bearer " + tok}
+
+
+@pytest.mark.asyncio
+async def test_price_guard(client):
+    cs, crm = await _as(client, "cs"), await _as(client, "crm")
+    r = await make_reseller(client)
+    line = lambda qty=100, price=23800: [{"product": "Mozza Balado", "qty": qty, "price": price}]
+    base = {"resellerId": r["id"], "type": "order"}
+    assert (await client.get("/api/settings")).json()["maxDiscountPct"] == 2
+    # harga katalog & potongan tepat 2% → CS boleh
+    a = await client.post("/api/activities", json={**base, "items": line()}, headers=cs)
+    assert a.status_code == 200 and a.json()["activity"]["specialPrice"] is None
+    ok2 = await client.post("/api/activities", json={**base, "items": line(), "discount": 47600}, headers=cs)  # 2% dari 2.380.000
+    assert ok2.status_code == 200 and ok2.json()["activity"]["specialPrice"] is None
+    # sedikit di atas 2% lewat kolom Diskon, atau harga per pack diturunkan, atau Rp0 → CS ditolak
+    for body in ({"items": line(), "discount": 47700}, {"items": line(price=23000)}, {"items": line(price=0)},
+                 {"items": line(price=23300), "discount": 1}):
+        res = await client.post("/api/activities", json={**base, **body}, headers=cs)
+        assert res.status_code == 403 and "Admin atau CRM" in res.json()["detail"], res.text
+    # CS tidak boleh mengakali lewat pesanan tanpa rincian produk
+    assert (await client.post("/api/activities", json={**base, "qty": 100, "amount": 1}, headers=cs)).status_code == 422
+    # harga di atas katalog bukan potongan
+    assert (await client.post("/api/activities", json={**base, "items": line(price=25000)}, headers=cs)).status_code == 200
+    n_before = (await client.get("/api/orders")).json()["totals"]["orders"]
+    # CRM/Admin: wajib alasan
+    res = await client.post("/api/activities", json={**base, "items": line(price=20000)}, headers=crm)
+    assert res.status_code == 422 and "alasan" in res.json()["detail"]
+    assert (await client.get("/api/orders")).json()["totals"]["orders"] == n_before  # tidak ada pesanan / invoice terbuat
+    res = await client.post("/api/activities", json={**base, "items": line(price=20000), "priceReason": "Tier 2, disetujui Pak Handry"}, headers=crm)
+    sp = res.json()["activity"]["specialPrice"]
+    assert res.status_code == 200 and sp["pct"] == 15.97 and sp["by"] == "CRM PG" and sp["reason"].startswith("Tier 2") and sp["catalogTotal"] == 2380000
+    oid = res.json()["activity"]["id"]
+    # CS mengubah pesanan biasa jadi berdiskon besar → ditolak; pesanan tidak berubah
+    plain = a.json()["activity"]["id"]
+    assert (await client.put(f"/api/activities/{plain}", json={"discount": 500000}, headers=cs)).status_code == 403
+    assert (await client.get(f"/api/activities/{plain}")).json()["activity"]["discount"] == 0
+    # CS masih boleh mengubah catatan pesanan harga khusus (harga tidak disentuh)
+    assert (await client.put(f"/api/activities/{oid}", json={"note": "kirim sore"}, headers=cs)).status_code == 200
+    assert (await client.get(f"/api/activities/{oid}")).json()["activity"]["specialPrice"]["pct"] == 15.97
+    # Admin mengembalikan ke harga katalog → tanda harga khusus hilang
+    back = (await client.put(f"/api/activities/{oid}", json={"items": line()})).json()
+    assert back["specialPrice"] is None
+    # batas bisa diubah Admin di Pengaturan
+    st = (await client.get("/api/settings")).json(); st.pop("_id", None)
+    assert (await client.put("/api/settings", json={**st, "maxDiscountPct": 10})).json()["maxDiscountPct"] == 10
+    assert (await client.post("/api/activities", json={**base, "items": line(), "discount": 238000}, headers=cs)).status_code == 200
+    assert (await client.post("/api/activities", json={**base, "items": line(), "discount": 238100}, headers=cs)).status_code == 403
+    assert (await client.put("/api/settings", json={**st, "maxDiscountPct": 101})).status_code == 422
+    # daftar pesanan memuat tanda harga khusus
+    rows = (await client.get("/api/orders")).json()["orders"]
+    assert all("specialPrice" in o for o in rows if o.get("items"))
+
+
+@pytest.mark.asyncio
+async def test_seed_only_when_empty_and_wipe_protected(client, monkeypatch):
+    monkeypatch.delenv("ALLOW_DEMO_DATA", raising=False)
+    assert (await client.get("/api/meta")).json()["canSeed"] is True
+    assert (await client.post("/api/admin/seed")).status_code == 200          # aplikasi kosong → boleh
+    assert (await client.get("/api/meta")).json()["canSeed"] is False
+    n = len((await client.get("/api/resellers")).json())
+    res = await client.post("/api/admin/seed")
+    assert res.status_code == 409 and "masih kosong" in res.json()["detail"]   # sudah ada data → ditolak
+    assert len((await client.get("/api/resellers")).json()) == n
+    # hapus semua: wajib frasa + kata sandi Admin
+    assert (await client.post("/api/admin/wipe", json={})).status_code == 422
+    assert (await client.post("/api/admin/wipe", json={"confirm": "HAPUS SEMUA", "password": "salah"})).status_code == 403
+    assert (await client.post("/api/admin/wipe", json={"confirm": "hapus", "password": "admin123"})).status_code == 422
+    assert len((await client.get("/api/resellers")).json()) == n
+    res = await client.post("/api/admin/wipe", json={"confirm": "hapus semua", "password": "admin123"})
+    assert res.status_code == 200 and res.json()["deleted"]["reseller"] == n
+    assert (await client.get("/api/resellers")).json() == [] and (await client.get("/api/meta")).json()["canSeed"] is True
+    from app.db import get_db
+    log = await get_db().config.find_one({"_id": "wipe-log"})
+    assert log["entries"][0]["by"] == "Admin CRK" and log["entries"][0]["reseller"] == n

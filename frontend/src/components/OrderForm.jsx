@@ -31,6 +31,19 @@ export function computeMoney(subtotal, discount, shipping) {
   return { subtotal, discount: disc, shipping: ship, net: Math.max(0, subtotal - disc), total: Math.max(0, subtotal - disc) + ship, error }
 }
 
+/**
+ * Pengaman harga (sama dengan hitungan server): potongan % = 1 − (subtotal − diskon) / Σ(qty × harga katalog).
+ * Harga per pack yang diturunkan dan kolom Diskon sama-sama dihitung; ongkir tidak.
+ */
+export function priceCheck(lines, discount, products, maxPct) {
+  const catalog = Object.fromEntries(products.map(p => [p.name, p.price]))
+  const base = lines.reduce((s, l) => s + l.qtyN * (catalog[l.product] ?? l.priceN), 0)
+  const net = lines.reduce((s, l) => s + l.subtotal, 0) - discount
+  const pct = base > 0 ? (1 - net / base) * 100 : 0
+  return { base, pct, over: base > 0 && pct > Number(maxPct ?? 2) + 1e-9, cut: Math.max(0, base - net) }
+}
+const pctText = (n) => (Math.round(n * 100) / 100).toLocaleString('id-ID')
+
 export function OrderItemsEditor({ rows, setRows, products, minPacks, discount = '', shipping = '', setDiscount, setShipping }) {
   const { lines, totalQty, totalAmount } = computeItems(rows)
   const money = computeMoney(totalAmount, discount, shipping)
@@ -87,8 +100,9 @@ export function OrderItemsEditor({ rows, setRows, products, minPacks, discount =
 
 /** Form pesanan lengkap. resellerId kosong = tampilkan pilihan reseller (dipakai di menu Pesanan). */
 export default function OrderForm({ resellerId, onDone, onCancel }) {
-  const { meta, resellers, run } = useStore()
+  const { meta, resellers, run, can } = useStore()
   const products = meta.cms.products || []
+  const [priceReason, setPriceReason] = useState('')
   const [rid, setRid] = useState(resellerId || '')
   const [search, setSearch] = useState('')
   const [rows, setRows] = useState(() => [newRow(products)])
@@ -105,6 +119,10 @@ export default function OrderForm({ resellerId, onDone, onCancel }) {
     .sort((a, b) => a.name.localeCompare(b.name)), [resellers, search])
   const { lines, valid, totalAmount } = computeItems(rows)
   const money = computeMoney(totalAmount, discount, shipping)
+  const maxPct = meta.settings.maxDiscountPct ?? 2
+  const pc = priceCheck(lines, money.discount, products, maxPct)
+  const blocked = pc.over && !can.cms            // CS: harga khusus harus disimpan Admin/CRM
+  const needReason = pc.over && can.cms          // Admin/CRM: wajib alasan
 
   const submit = async () => {
     setErr('')
@@ -112,10 +130,12 @@ export default function OrderForm({ resellerId, onDone, onCancel }) {
     if (!valid) return setErr('Lengkapi setiap baris: produk, jumlah pack (bilangan bulat ≥ 1), dan harga')
     if (money.error) return setErr(money.error)
     if (f.receivedDate && f.receivedDate < f.date) return setErr('Tanggal diterima tidak boleh sebelum tanggal pesanan')
+    if (blocked) return setErr(`Potongan ${pctText(pc.pct)}% melebihi batas ${pctText(maxPct)}%. Minta Admin atau CRM menyimpan pesanan ini.`)
+    if (needReason && priceReason.trim().length < 5) return setErr('Isi alasan harga khusus (minimal 5 huruf)')
     if (busy) return
     setBusy(true)
     const body = { resellerId: rid, type: 'order', date: f.date, status: f.status, receivedDate: f.status === 'completed' ? f.receivedDate : '', note: f.note,
-      items: lines.map(l => ({ product: l.product, qty: l.qtyN, price: l.priceN })), discount: money.discount, shippingFee: money.shipping }
+      items: lines.map(l => ({ product: l.product, qty: l.qtyN, price: l.priceN })), discount: money.discount, shippingFee: money.shipping, priceReason: needReason ? priceReason.trim() : '' }
     try { const r = await run(() => api('/api/activities', { method: 'POST', body }), 'Pesanan tersimpan, invoice dibuat'); setSaved(r.activity) } catch (e) { setErr(e.message) } finally { setBusy(false) }
   }
 
@@ -147,6 +167,12 @@ export default function OrderForm({ resellerId, onDone, onCancel }) {
         {reseller && <div className="text-[11px] text-ink-3 mt-1">{reseller.phone} · PIC {reseller.pic || '-'} · {reseller.ordersCount ? `${reseller.ordersCount} order sebelumnya` : 'order pertama'}</div>}
       </div>}
       <OrderItemsEditor rows={rows} setRows={setRows} products={products} minPacks={minPacks} discount={discount} shipping={shipping} setDiscount={setDiscount} setShipping={setShipping} />
+      {valid && pc.cut > 0 && <div data-testid="price-check" className={'mt-3 rounded-lg border p-3 text-[13px] ' + (pc.over ? 'border-brick bg-brick-soft' : 'border-line bg-white')}>
+        <div><b>Potongan {pctText(pc.pct)}% dari harga katalog</b> ({fmtRp(pc.cut)} dari {fmtRp(pc.base)}). {pc.over ? `Batas yang boleh disimpan CS: ${pctText(maxPct)}%.` : `Masih dalam batas ${pctText(maxPct)}%.`}</div>
+        {blocked && <div className="text-brick font-semibold mt-1">Harga khusus harus disimpan oleh Admin atau CRM. Kembalikan harga/diskon ke dalam batas, atau minta Admin/CRM yang menginput pesanan ini.</div>}
+        {needReason && <div className="mt-2"><label className="lbl" htmlFor="price-reason">Alasan harga khusus (wajib) — pesanan akan ditandai “Harga khusus” atas nama Anda</label>
+          <input id="price-reason" className="inp" maxLength={500} placeholder="mis. Tier 2 kuartal ini, disetujui manajemen 23 Des" value={priceReason} onChange={e => setPriceReason(e.target.value)} /></div>}
+      </div>}
       <div className="grid md:grid-cols-3 gap-3 mt-4">
         <div><label className="lbl">Tanggal pesanan</label><input className="inp" type="date" value={f.date} max={today()} onChange={set('date')} /></div>
         <div><label className="lbl">Status</label><select className="inp" value={f.status} onChange={set('status')}><option value="to_ship">To Ship</option><option value="shipping">Shipping</option><option value="completed">Completed</option></select></div>
@@ -160,7 +186,7 @@ export default function OrderForm({ resellerId, onDone, onCancel }) {
       <div data-testid="save-bar" className="sticky bottom-0 z-10 -mx-6 mt-4 px-6 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] bg-cream border-t border-line shadow-[0_-6px_16px_rgba(33,33,33,.08)] flex items-center gap-3">
         <div className="mr-auto leading-tight"><div className="text-[11px] text-ink-2">{fmtN(computeItems(rows).totalQty)} pack · total dibayar</div><div className="text-lg font-extrabold text-brick tabular-nums">{fmtRp(money.total)}</div></div>
         {onCancel && <button className="btn btn-ghost" onClick={onCancel} disabled={busy}>Batal</button>}
-        <button className="btn btn-primary" onClick={submit} disabled={busy}>{busy ? 'Menyimpan…' : 'Simpan Pesanan'}</button>
+        <button className="btn btn-primary" onClick={submit} disabled={busy || blocked} title={blocked ? 'Potongan melebihi batas; harus disimpan Admin/CRM' : undefined}>{busy ? 'Menyimpan…' : 'Simpan Pesanan'}</button>
       </div>
     </div>
   )

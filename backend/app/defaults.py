@@ -22,6 +22,9 @@ DEFAULT_SETTINGS = {
     "pasifDays": 30,
     "churnDays": 90,
     "followUpDays": 14,
+    # Potongan dari harga katalog (harga per pack diturunkan + kolom Diskon) yang boleh disimpan CS tanpa persetujuan.
+    # Bawaan 2% = Discount++ di memo Net Price B2B (1% bayar ≤ 7 hari, 2% tunai). Di atas itu: harus disimpan Admin/CRM + alasan.
+    "maxDiscountPct": 2,
     # Domain email yang boleh mendaftar. Entri tanpa titik ("citarasakuliner") cocok dengan semua akhiran:
     # citarasakuliner.com, citarasakuliner.co.id, dst.
     "emailDomains": ["citarasakuliner"],
